@@ -638,6 +638,11 @@
       "url": "https://github.com/Moissanite-Labs/siliquant/tree/main/studies/s79-2dsd-multipole-dense-sparse-laws"
     },
     {
+      "name": "ternary-a16-carving-lockout",
+      "title": "Ternary A_16 Extended-Hamming Sign-Flip Switch vs. Clip-at-Zero Lockout (Lean 4.36.0 & Exact Pure-Z/Q Verification)",
+      "url": "https://github.com/Moissanite-Labs/siliquant/tree/main/studies/ternary-a16-carving-lockout"
+    },
+    {
       "name": "track-s20b-gate8-live-eval",
       "title": "Track S20b Live Gate-8 Evaluation (studies/track-s20b-gate8-live-eval)",
       "url": "https://github.com/Moissanite-Labs/siliquant/tree/main/studies/track-s20b-gate8-live-eval"
