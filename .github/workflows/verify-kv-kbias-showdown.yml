@@ -32,6 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           cd studies/kv-cache-kbias-had16-v720-showdown
+          sha256sum -c RECEIPTS.sha256
           python3 -I -B verify_kv_showdown_offline.py --check --json > /tmp/kv_s1.json
           python3 -I -O -B verify_kv_showdown_offline.py --check --json > /tmp/kv_s2.json
           python3 -I -B -W error verify_kv_showdown_offline.py --check --json > /tmp/kv_s3.json
