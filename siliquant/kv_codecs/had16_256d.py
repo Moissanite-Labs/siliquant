@@ -243,7 +243,14 @@ def verify_had16_256d_anticollapse(
     d_seed_16: int = 216016,
     d_seed_256: int = 216256,
 ) -> dict[str, Any]:
-    """Verify 16-D and 256-D Had.16.3 * D * H_16 exact orthogonality, Parseval, and anti-collapse bounds."""
+    """Verify 16-D and 256-D Had.16.3 * D * H_16 exact orthogonality, Parseval, and anti-collapse bounds.
+
+    Scope: the anti-collapse bounds are checked for the three probe families at the given diagonal seeds.
+    They are not a property of the construction: with other `d_seed_256` values (for example 1, 2, 3, 6, 7,
+    216255 and 216257; 29 of the 43 seeds 0..39 and 216255..216257) this check raises
+    `ANTI_256_DISPERSION`, and seeds 1 and 7 map a unit vector to only 16 non-zeros. Any orthogonal map
+    has some input that it collapses (x = T^T e_0), so the bounds can hold only for chosen probes.
+    """
     verify_hadamard_int(SLOANE_HAD_16_3_INT, 16, "SLOANE_HAD_16_3")
     verify_hadamard_int(SYLVESTER_H16_INT, 16, "SYLVESTER_H16")
     for r in range(16):

@@ -76,7 +76,13 @@ def separate_and_reconstruct_kv_kbias_q(
     cos_h: Sequence[Fraction | int],
     sin_h: Sequence[Fraction | int],
 ) -> dict[str, Any]:
-    """Verify exact 0-bpw separation `RoPE(W_k h + b_k) == RoPE(W_k h) + RoPE(b_k)` over Q."""
+    """Verify exact 0-bpw separation `RoPE(W_k h + b_k) == RoPE(W_k h) + RoPE(b_k)` over Q.
+
+    Scope: this checks that the rotation is applied linearly, which over Q holds for any linear map; it does
+    not check `apply_rope_exact_q` against a reference RoPE. "0-bpw" means no extra KV-cache bits per token:
+    `b_k` stays in the weights and `RoPE_t(b_k)` is recomputed at each position. `k_bias_extra_bpw` is that
+    accounting, not a measured quantity.
+    """
     require(len(k_linear) == len(k_bias), "KBIAS_LEN", "k_linear and k_bias lengths must match")
     k_lin_q = [Fraction(v) for v in k_linear]
     k_bias_q = [Fraction(v) for v in k_bias]

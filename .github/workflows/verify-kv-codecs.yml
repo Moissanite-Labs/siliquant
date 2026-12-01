@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - siliquant/kv_codecs/**
+      - siliquant/__init__.py
+      - siliquant/codecs/**
       - tests/test_siliquant_v2_kv_codecs_cpu.py
       - .github/workflows/verify-kv-codecs.yml
   push:
@@ -11,6 +13,8 @@ on:
       - main
     paths:
       - siliquant/kv_codecs/**
+      - siliquant/__init__.py
+      - siliquant/codecs/**
       - tests/test_siliquant_v2_kv_codecs_cpu.py
       - .github/workflows/verify-kv-codecs.yml
 

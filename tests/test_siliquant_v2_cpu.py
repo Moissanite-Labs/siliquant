@@ -35,6 +35,7 @@ from siliquant import (  # noqa: E402
     SlgbHeader,
     SlqiHeader,
     SlqwHeader,
+    SLOANE_HAD_16_3_INT,
     SYLVESTER_H16_INT,
     TensorSensitivityProfile,
     WatchdogAction,
@@ -191,6 +192,9 @@ def main() -> int:
     had_aut = hadamard_automorphism_order_exact()
     _check(had_aut == 86016, "Had.16.3 automorphism order 86016", failures)
     _check(hadamard_automorphism_order_exact(SYLVESTER_H16_INT) == 10321920, "Sylvester H16 automorphism order 10321920", failures)
+    from siliquant.kv_codecs import had16_256d as _kv_had  # second copy of the matrices, in siliquant.kv_codecs
+    _check(tuple(map(tuple, _kv_had.SLOANE_HAD_16_3_INT)) == tuple(map(tuple, SLOANE_HAD_16_3_INT)), "kv_codecs Had.16.3 equals codecs Had.16.3", failures)
+    _check(tuple(map(tuple, _kv_had.SYLVESTER_H16_INT)) == tuple(map(tuple, SYLVESTER_H16_INT)), "kv_codecs H16 equals codecs H16", failures)
     v32 = [rng.gauss(0.0, 2.0) for _ in range(32)]
     v32_inv = apply_had16_3_inverse_f64(apply_had16_3_block_f64(v32))
     _check(max(abs(a - b) for a, b in zip(v32, v32_inv)) < 1e-13, "Had.16.3 float roundtrip", failures)
