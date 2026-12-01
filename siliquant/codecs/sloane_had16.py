@@ -64,6 +64,61 @@ def verify_hadamard16_exact_q(mat: Sequence[Sequence[int]] = SLOANE_HAD_16_3_INT
     }
 
 
+def _row_prefix_classes(rows: Sequence[Sequence[int]]) -> dict[tuple[int, ...], int]:
+    """Multiset of +-1 row vectors up to sign (each normalised to a leading +1)."""
+    out: dict[tuple[int, ...], int] = {}
+    for row in rows:
+        key = tuple(row) if row[0] == 1 else tuple(-v for v in row)
+        out[key] = out.get(key, 0) + 1
+    return out
+
+
+def hadamard_automorphism_order_exact(mat: Sequence[Sequence[int]] = SLOANE_HAD_16_3_INT) -> int:
+    """Exact order of Aut(H): pairs (P, Q) of signed permutation matrices with P H Q^T = H.
+
+    Q is a signed column map j -> (s_j, t_j), so (H Q^T)[i][j] = t_j * H[i][s_j]; Q is an automorphism
+    exactly when the rows of H Q^T are, up to sign, the rows of H, and Q then fixes P. The group therefore
+    acts faithfully on the 2n signed columns, and its order is the product of the orbit lengths along the
+    base (0,+), (1,+), ..., (n-1,+). Each orbit point is decided by a depth-first search for one completion,
+    pruned by the multiset of row prefixes up to sign. Pure integers; no external library.
+
+    Sloane Had.16.3 gives 86016 and Sylvester H16 gives 10321920 (= 2 * 16 * |AGL(4, 2)|); both agree
+    with nauty on the same 64-vertex graph.
+    """
+    verify_hadamard16_exact_q(mat)
+    n = len(mat)
+    targets = [_row_prefix_classes([row[: k + 1] for row in mat]) for k in range(n)]
+
+    def fits(images: list[tuple[int, int]]) -> bool:
+        k = len(images) - 1
+        return _row_prefix_classes([[t * mat[i][s] for s, t in images] for i in range(n)]) == targets[k]
+
+    def completes(images: list[tuple[int, int]], used: frozenset[int]) -> bool:
+        if len(images) == n:
+            return True
+        for s in range(n):
+            if s in used:
+                continue
+            for t in (1, -1):
+                cand = images + [(s, t)]
+                if fits(cand) and completes(cand, used | {s}):
+                    return True
+        return False
+
+    order = 1
+    for k in range(n):
+        base = [(j, 1) for j in range(k)]
+        orbit = 0
+        for s in range(k, n):
+            for t in (1, -1):
+                cand = base + [(s, t)]
+                if fits(cand) and completes(cand, frozenset(range(k)) | {s}):
+                    orbit += 1
+        require(orbit >= 1, "HAD16_AUT_ORBIT", f"empty orbit at base point {k}")
+        order *= orbit
+    return order
+
+
 def rotate_block16_had16_3_q(
     vec16: Sequence[Fraction | int],
     *,

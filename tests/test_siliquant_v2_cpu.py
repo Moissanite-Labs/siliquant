@@ -35,6 +35,7 @@ from siliquant import (  # noqa: E402
     SlgbHeader,
     SlqiHeader,
     SlqwHeader,
+    SYLVESTER_H16_INT,
     TensorSensitivityProfile,
     WatchdogAction,
     a16_closest_fast_py,
@@ -44,6 +45,7 @@ from siliquant import (  # noqa: E402
     build_c16_codewords_py,
     check_a16_syndrome_py,
     compare_had16_vs_sylvester_t6_q,
+    hadamard_automorphism_order_exact,
     compute_l0_l27_cliff_bpw_stats,
     crc32_ieee,
     encode_slgb_header,
@@ -186,6 +188,9 @@ def main() -> int:
     had_cmp = compare_had16_vs_sylvester_t6_q()
     _check(had_orth["orthogonality_exact_q"] is True, "Had.16.3 exact Q orthogonality", failures)
     _check(had_cmp["exact_q_roundtrip_pass"] is True, "Had.16.3 exact Q round-trip", failures)
+    had_aut = hadamard_automorphism_order_exact()
+    _check(had_aut == 86016, "Had.16.3 automorphism order 86016", failures)
+    _check(hadamard_automorphism_order_exact(SYLVESTER_H16_INT) == 10321920, "Sylvester H16 automorphism order 10321920", failures)
     v32 = [rng.gauss(0.0, 2.0) for _ in range(32)]
     v32_inv = apply_had16_3_inverse_f64(apply_had16_3_block_f64(v32))
     _check(max(abs(a - b) for a, b in zip(v32, v32_inv)) < 1e-13, "Had.16.3 float roundtrip", failures)
@@ -278,6 +283,7 @@ def main() -> int:
         "status": "PASS" if not failures else "FAIL",
         "files_checked": files_checked,
         "g1_g4_max_err": g_res["g1_to_g4_exact_max_abs_err"],
+        "had16_3_aut_order": had_aut,
         "had16_3_t6_bound_q": had_cmp["known_minimax_t6_bound_q"],
         "l0_l27_mxfp8_delta_bpw": round(cliff["delta_bpw_over_1p544b"], 6),
         "pareto_eff_bpw_q": str(alloc.effective_bpw_q),
