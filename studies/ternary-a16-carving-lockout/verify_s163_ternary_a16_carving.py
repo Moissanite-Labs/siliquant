@@ -615,7 +615,15 @@ def check_no_symlink_ancestors(path):
     cur = Path("/")
     for seg in parts[1:]:
         cur = cur.joinpath(seg)
-        require_ok(cur.is_symlink() is False, "SYMLINK_ANCESTOR", "symlink in path ancestors")
+        try:
+            link = cur.is_symlink()
+        except OSError:
+            # A component that cannot be inspected (name too long, no permission) is not
+            # followed either: the O_NOFOLLOW opens and the no-follow leaf stat that come
+            # next fail on it and raise the caller's own code (READ_OPEN, WRITE_OPEN,
+            # WRITE_STAT) instead of an uncaught OSError.
+            return
+        require_ok(link is False, "SYMLINK_ANCESTOR", "symlink in path ancestors")
 
 
 def _open_parent_nofollow(path, code="READ_OPEN"):

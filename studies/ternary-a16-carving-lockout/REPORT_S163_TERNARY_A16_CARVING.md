@@ -43,7 +43,7 @@ Universal statements are over all inputs (16 Boolean coordinates, all `Int` bloc
 
 | File | SHA-256 |
 | :--- | :--- |
-| `verify_s163_ternary_a16_carving.py` | `e7efa39fcd05703e3851dc2a4a079487e81780a0e080d0ca328aaa7c7bb64967` |
+| `verify_s163_ternary_a16_carving.py` | `40ed0806b5857f3b97a02594fe558bea18fb788b85c45110a02cb6883a6eba3a` |
 | `test_s163_ternary_a16_r5.py` | `ea8f1615086fe60e4735d1efce033c1da24f5639e9b9248291e3256f2eb02eff` |
 | `s163_ternary_a16_carving_certificate.json` | `000b7b02ec6a14470971656957d1159937b9b590b5e6d5731b24a4b35b55d70e` |
 | `lean/lean-toolchain` | `582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a` |
@@ -52,6 +52,16 @@ Universal statements are over all inputs (16 Boolean coordinates, all `Int` bloc
 | `lean/TernaryA16Carving.lean` | `a5ccb06ae1086e4162229c6b40415f2579ce6285d98c754bd08e21b50185a4ee` |
 | `lean/TernaryA16Carving/Basic.lean` | `7edf64183cf7ce16ffef2b131cac4d9b2ce4720b6498eb5154e05afcef031044` |
 | `lean/AxiomAudit.lean` | `9371b341dd12758d43d172836075f82c585f9381f823afd8a9c1186fb6128a32` |
+
+## Change after review (2026-12-01)
+
+- `check_no_symlink_ancestors` called `Path.is_symlink()` on every component, including the file name. On Linux a component longer than 255 bytes makes that raise `OSError` (`ENAMETOOLONG`), which escaped the verifier's error codes. So `test_write_failures_are_atomic` errored, in all three isolated modes, instead of seeing `WRITE_STAT`. The suite was 28 of 29, not 29 of 29.
+- **The fix:** a component that cannot be inspected ends the ancestor scan. The `O_NOFOLLOW` opens and the no-follow `stat` of the leaf that follow it then fail on that component, and raise the caller's own code.
+- **After the fix:**
+  - `test_s163_ternary_a16_r5.py` is 29 of 29 under `-I -B`, `-I -O -B` and `-I -B -W error`.
+  - `--check --json` is unchanged, byte for byte: SHA-256 `000b7b02…d70e`, the certificate's.
+  - Only the verifier's digest above changed (it was `e7efa39f…4967`).
+- The Lean files are untouched. They were not rebuilt for this change; no Lean toolchain was available.
 
 ## Honest Limits
 
