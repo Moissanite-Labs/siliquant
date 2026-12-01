@@ -1,0 +1,45 @@
+name: verify kv codecs
+
+on:
+  pull_request:
+    paths:
+      - siliquant/kv_codecs/**
+      - tests/test_siliquant_v2_kv_codecs_cpu.py
+      - .github/workflows/verify-kv-codecs.yml
+  push:
+    branches:
+      - main
+    paths:
+      - siliquant/kv_codecs/**
+      - tests/test_siliquant_v2_kv_codecs_cpu.py
+      - .github/workflows/verify-kv-codecs.yml
+
+permissions:
+  contents: read
+
+jobs:
+  cpu-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 3-mode isolated JSON parity and unit tests
+        env:
+          CUDA_VISIBLE_DEVICES: ""
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          python3 -I -B tests/test_siliquant_v2_kv_codecs_cpu.py --json > /tmp/kv_c1.json
+          python3 -I -O -B tests/test_siliquant_v2_kv_codecs_cpu.py --json > /tmp/kv_c2.json
+          python3 -I -B -W error tests/test_siliquant_v2_kv_codecs_cpu.py --json > /tmp/kv_c3.json
+          cmp -s /tmp/kv_c1.json /tmp/kv_c2.json
+          cmp -s /tmp/kv_c1.json /tmp/kv_c3.json
+          rm -f /tmp/kv_c1.json /tmp/kv_c2.json /tmp/kv_c3.json
+          python3 -I -B tests/test_siliquant_v2_kv_codecs_cpu.py
+          python3 -I -O -B tests/test_siliquant_v2_kv_codecs_cpu.py
+          python3 -I -B -W error tests/test_siliquant_v2_kv_codecs_cpu.py
+          test -z "$(git status --porcelain)"
