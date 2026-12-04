@@ -398,25 +398,33 @@ def voronoi_e8_quantize_blocks(
 
 
 def _scalar_z1_quantize_row(row: Sequence[float], m_mod: int) -> list[float]:
-    """Uniform symmetric scalar Z1 quantizer with exact M levels (log2(M) bpw)."""
-    amax = max(abs(x) for x in row)
+    """Uniform symmetric scalar Z1 quantizer with exact M levels (log2(M) bpw).
+
+    Uses symmetric levels `((k - (M - 1) / 2) * step)` for integer `k in 0..M-1`
+    (mid-riser for even M such as M=4 and M=16; mid-tread for odd M).
+    """
+    _require(type(m_mod) is int and m_mod >= 2, f"m_mod must be int >= 2, got {m_mod!r}")
+    _require(len(row) > 0, "row must be non-empty")
+    vals = [_require_finite(x, "row") for x in row]
+    amax = max(abs(x) for x in vals)
     if amax == 0.0:
-        return [0.0] * len(row)
+        return [0.0] * len(vals)
     half_range = 0.5 * float(m_mod - 1)
+    max_idx = m_mod - 1
     # Grid-search clipping multiplier for fair optimal-scale comparison
     best_mse = float("inf")
-    best_rec: list[float] = list(row)
+    best_rec: list[float] = list(vals)
     for clip_frac in (0.75, 0.85, 0.92, 1.0):
         step = (amax * clip_frac) / half_range
         rec: list[float] = []
         mse = 0.0
-        for x in row:
-            q = math.floor(x / step + 0.5)
-            if q > half_range:
-                q = math.floor(half_range)
-            elif q < -half_range:
-                q = -math.floor(half_range)
-            r = q * step
+        for x in vals:
+            idx = math.floor(x / step + half_range + 0.5)
+            if idx > max_idx:
+                idx = max_idx
+            elif idx < 0:
+                idx = 0
+            r = (float(idx) - half_range) * step
             rec.append(r)
             d = x - r
             mse += d * d
@@ -428,7 +436,8 @@ def _scalar_z1_quantize_row(row: Sequence[float], m_mod: int) -> list[float]:
 
 def benchmark_beehive_e8_vs_z1(*, seed: int = 2026, n_rows: int = 12, bpw: int = 4) -> dict[str, object]:
     """Benchmark Beehive E8+H64 vs scalar Z1+H64 on 64-dim weight rows (B=64 > d=8 | d_in=64)."""
-    _require(bpw in (2, 4), "bpw must be 2 or 4")
+    _require(type(bpw) is int and bpw in (2, 4), "bpw must be 2 or 4")
+    _require(type(n_rows) is int and n_rows > 0, "n_rows must be int > 0")
     m_mod = 1 << bpw
     rng = random.Random(seed)
 

@@ -16,6 +16,7 @@ if str(_STUDY_DIR) not in sys.path:
     sys.path.insert(0, str(_STUDY_DIR))
 
 from beehive_lattice_kn import (  # noqa: E402
+    _scalar_z1_quantize_row,
     benchmark_beehive_e8_vs_z1,
     benchmark_bent4_nvfp4_int4,
     decode_e8,
@@ -67,6 +68,19 @@ def test_beehive_e8_h64_quantizer() -> dict[str, object]:
     _check(all(0 <= k < 16 for row in codes4 for k in row), "4-bpw code index out of bounds")
     _check(all(0 <= k < 4 for row in codes2 for k in row), "2-bpw code index out of bounds")
 
+    # Verify scalar Z1 baseline emits exact M=4 (2-bit) and M=16 (4-bit) symmetric uniform levels
+    ramp = [-1.0 + (2.0 * i) / 255.0 for i in range(256)]
+    z1_levels_2bit = sorted(set(_scalar_z1_quantize_row(ramp, 4)))
+    z1_levels_4bit = sorted(set(_scalar_z1_quantize_row(ramp, 16)))
+    _check(len(z1_levels_2bit) == 4, f"expected exact 4 unique Z1 2-bit levels, got {len(z1_levels_2bit)}")
+    _check(len(z1_levels_4bit) == 16, f"expected exact 16 unique Z1 4-bit levels, got {len(z1_levels_4bit)}")
+    for levels, expected_m in ((z1_levels_2bit, 4), (z1_levels_4bit, 16)):
+        sym_err = max(abs(levels[i] + levels[expected_m - 1 - i]) for i in range(expected_m))
+        _check(sym_err < 1e-12, f"Z1 M={expected_m} levels not symmetric: err={sym_err}")
+        diffs = [levels[i + 1] - levels[i] for i in range(expected_m - 1)]
+        step_err = max(abs(d - diffs[0]) for d in diffs)
+        _check(diffs[0] > 0.0 and step_err < 1e-12, f"Z1 M={expected_m} levels not uniformly spaced")
+
     b4 = benchmark_beehive_e8_vs_z1(seed=2026, n_rows=12, bpw=4)
     b2 = benchmark_beehive_e8_vs_z1(seed=2026, n_rows=12, bpw=2)
     _check(float(b4["mse_beehive_e8_h64"]) < float(b4["mse_z1_h64"]), "4-bpw E8+H64 must beat Z1+H64")
@@ -74,6 +88,8 @@ def test_beehive_e8_h64_quantizer() -> dict[str, object]:
     return {
         "pass": True,
         "h64_involution_err": h_err,
+        "z1_2bit_unique_levels": len(z1_levels_2bit),
+        "z1_4bit_unique_levels": len(z1_levels_4bit),
         "bpw4": b4,
         "bpw2": b2,
     }
@@ -163,6 +179,8 @@ def test_fail_closed_controls() -> dict[str, object]:
         lambda: quantize_int4_blocks16([1.0] * 15),
         lambda: decode_e8([float("nan")] + [0.0] * 7),
         lambda: voronoi_e8_quantize_blocks([[0.0] * 8], m_mod=3, scale=1.0),
+        lambda: _scalar_z1_quantize_row([], 4),
+        lambda: _scalar_z1_quantize_row([1.0], 1),
     )
     for fn in bad_calls:
         try:
