@@ -603,6 +603,11 @@
       "url": "https://github.com/Moissanite-Labs/siliquant/tree/main/studies/hamming-construction-a-lattices"
     },
     {
+      "name": "kv-ropebias-had16-s220-s222",
+      "title": "Exact 0-bpw Linear-RoPE k_bias Separation & Sloane Had.16.3 2-Bit / 2.56-Bit KV-Cache (S220–S222)",
+      "url": "https://github.com/Moissanite-Labs/siliquant/tree/main/studies/kv-ropebias-had16-s220-s222"
+    },
+    {
       "name": "rtx3080-live-llm-a16-eval",
       "title": "Live Real-Weight Open LLM (Qwen2.5-0.5B & SmolLM2-360M) RTX 3080 sm_86 A_16 / Block-H2 / H_16 / E8_Had Evaluation & End-to-End CUDA Transcode Serving",
       "url": "https://github.com/Moissanite-Labs/siliquant/tree/main/studies/rtx3080-live-llm-a16-eval"
