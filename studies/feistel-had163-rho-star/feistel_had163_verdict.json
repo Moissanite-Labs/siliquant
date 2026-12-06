@@ -454,8 +454,8 @@
       "host_path_leaks": 0,
       "pycache_files": 0,
       "elf_binaries": 0,
-      "secrets_found": 0,
-      "dot_lake_removed": true
+      "dot_lake_removed": true,
+      "hygiene_findings": 0
     }
   },
   "exact_algebraic_catches": [
@@ -476,7 +476,7 @@
     "ChantlessFeistelCert.lean": "8dd86735843b943fe33b41d778cf82b26c10a73aac02b12e3ff49e5bba5cd11b",
     "VerifyAxiomsChantless.lean": "81d60a881cd0922f9bbaab86e9244f103475c8be711cd44f5178b739c6a5389e",
     "axioms_chantless.log": "a5a211edeeba9bd29fad734d254a429c947c389f234799f4a8c2bf6324c52dcc",
-    "verify_feistel_had163.py": "fba88441f0136d7230fd56d80a14ccd4388b2a16882206eeeba2452dd0585ec0",
+    "verify_feistel_had163.py": "50e5f2556fde4b7cf268cc6c8055bd4506580db5accac7d5bb6eb2dca1388542",
     "feistel_trellis_bench.c": "d8aeadf8864ddf37da512d2c23985013bbcea0d96a6ab062887f1360e001a540",
     "feistel_had163_results.json": "0bc0eecc686374936eb468e34f0c31121ca09b7b6c3f6f7c6321919a7bec4736",
     "verify_b1_crossover.py": "489a8eb6e3b3b583f1f6f87554f22eb829f75a8e86c564c554d8adc95f00aafc",

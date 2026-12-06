@@ -2199,10 +2199,10 @@ def render_report(results: dict[str, Any], verdict: dict[str, Any]) -> str:
             f"C11 amortized GEMV overhead = **`{f4(c11['arm_d_vs_arm_b_overhead_ratio'])}x <= {f2(c11['overhead_gate_max_ratio'])}x`**. |"
         ),
         (
-            "| **Gate 4 (Hygiene)** | Zero host paths, zero `.pyc`/`__pycache__`, zero ELF, zero secrets, zero `.lake/` | "
+            "| **Gate 4 (Hygiene)** | Zero host paths, zero `.pyc`/`__pycache__`, zero ELF, zero hygiene leaks, zero `.lake/` | "
             f"**{g4['status']}** | Clean directory (`{g4['host_path_leaks']}` leaks, "
             f"`{g4['pycache_files']}` pycache, `{g4['elf_binaries']}` ELF, "
-            f"`{g4['secrets_found']}` secrets, `0` `.lake` binary pollution). |"
+            f"`{int(g4['hygiene_findings'])}` hygiene findings, `0` `.lake` binary pollution). |"
         ),
         "",
         "---",

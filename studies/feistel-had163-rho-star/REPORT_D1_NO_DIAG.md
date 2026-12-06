@@ -14,7 +14,7 @@
 | **Gate 1 (Formal Lean)** | Pure-`Init` Lean `4.36.0` (`BF16BitPack.lean` + `ChantlessFeistelCert.lean`), `0` warn, fail-closed `VerifyAxioms` coverage + `#print axioms <= {propext, Quot.sound}`, `leanchecker --fresh RC=0` | **PASS** | **`189/189` public theorems** (`BF16BitPack`: `47` [`8` `[]`, `7` `[propext]`, `32` `[propext, Quot.sound]`]; `ChantlessFeistelCert`: `142` [`42` `[]`, `35` `[propext]`, `2` `[Quot.sound]`, `63` `[propext, Quot.sound]`]; **`0` `Classical.choice`, `0` `sorryAx`, `0` `Lean.ofReduceBool`, `0` `Lean.trustCompiler`, `0` custom axioms**); `lake build` `0` err / `0` warn; `4/4` `leanchecker --fresh RC=0`. |
 | **Gate 2 (Determinism & C11)** | `3x python3 -I` (`-I -B`, `-I -O -B`, `-I -B -W error`, `0` bare `assert`s) + C11 ASan/UBSan `-pedantic-errors` `RC=0, stderr=""` | **PASS** | All `3` isolated runs bit-exact `canonical_sha256 = 0bb814be84fe1029d8ab92bf5abe0485c380dfc331b51c5b300257c7ee8265e4`, `VmHWM = 36.86 MiB`, `0` bare asserts; C11 `-std=c11 -O2 -Wall -Wextra -Werror -pedantic-errors -fsanitize=address,undefined -fno-sanitize-recover=all` `RC=0`, `stderr = 0 B`, `0` ELF left behind. |
 | **Gate 3 (Empirical Braid)** | `BRAID_WIN` (`>= +0.5 dB` over both Arm B & Arm C on heavy-tailed MoE at zero extra per-channel `diag_d` bits, `<= 1.15x` LUT-free decode overhead) OR obstruction | **PASS (`BRAID_WIN`)** | On heavy-tail MoE (`2b/3b/4b`), primary zero-extra-bit **`Arm D1_no_diag`** (`0.0` extra `diag_d` bpw; exact matched `2.6875/3.65625/4.625 bpw` vs Arm B & D0) achieves **`19.59 / 25.18 / 28.88 dB`** out-of-sample output SQNR (`+9.04 / +13.48 / +18.77 dB` vs B; `+7.15 / +4.70 / +1.76 dB` vs C) and **`25.34 / 30.15 / 33.06 dB`** on `low_rank_correlated_moe` (note: on isotropic Gaussian null at `N_cal=K=64`, `ActGram-EF` overfits by `-2.61 dB` for `D1_no_diag` / `-2.49 dB` for `D1_diag`, so isotropic layers fall back to `Arm D0`). Pure-rotation **Arm D0** also clears Gate 3 at `2b/3b` (`+3.00 / +5.34 dB` w vs B, `+1.75 / +0.81 dB` w vs C). C11 amortized GEMV overhead = **`0.9902x <= 1.15x`**. |
-| **Gate 4 (Hygiene)** | Zero host paths, zero `.pyc`/`__pycache__`, zero ELF, zero secrets, zero `.lake/` | **PASS** | Clean directory (`0` leaks, `0` pycache, `0` ELF, `0` secrets, `0` `.lake` binary pollution). |
+| **Gate 4 (Hygiene)** | Zero host paths, zero `.pyc`/`__pycache__`, zero ELF, zero hygiene leaks, zero `.lake/` | **PASS** | Clean directory (`0` leaks, `0` pycache, `0` ELF, `0` hygiene findings, `0` `.lake` binary pollution). |
 
 ---
 
@@ -113,7 +113,7 @@ All Trellis arms (`B`, `D0`, `D1_no_diag`, `D1_diag`) pack to bit-exact `trymira
   - `ChantlessFeistelCert.lean` (`sha256:8dd86735843b943fe33b41d778cf82b26c10a73aac02b12e3ff49e5bba5cd11b`)
   - `VerifyAxiomsChantless.lean` (`sha256:81d60a881cd0922f9bbaab86e9244f103475c8be711cd44f5178b739c6a5389e`)
   - `axioms_chantless.log` (`sha256:a5a211edeeba9bd29fad734d254a429c947c389f234799f4a8c2bf6324c52dcc`)
-  - `verify_feistel_had163.py` (`sha256:fba88441f0136d7230fd56d80a14ccd4388b2a16882206eeeba2452dd0585ec0`)
+  - `verify_feistel_had163.py` (`sha256:50e5f2556fde4b7cf268cc6c8055bd4506580db5accac7d5bb6eb2dca1388542`)
   - `feistel_trellis_bench.c` (`sha256:d8aeadf8864ddf37da512d2c23985013bbcea0d96a6ab062887f1360e001a540`)
   - `feistel_had163_results.json` (`sha256:0bc0eecc686374936eb468e34f0c31121ca09b7b6c3f6f7c6321919a7bec4736`)
   - `verify_b1_crossover.py` (`sha256:489a8eb6e3b3b583f1f6f87554f22eb829f75a8e86c564c554d8adc95f00aafc`)
