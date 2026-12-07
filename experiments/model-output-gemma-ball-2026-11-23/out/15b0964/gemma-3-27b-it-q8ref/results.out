@@ -1,6 +1,6 @@
 # Gemma integer ball results summary
 
-Rows: 6
+Rows: 8
 
 | Model | Text | Variant | Bits (all) | Bits (active) | W-err dB (mean) | Mean KL | SE | Top-1 kept | Build s | Score s |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -10,3 +10,5 @@ Rows: 6
 | gemma-3-27b-it-q8ref | python | file:Q4_K_M | 4.8060 | 4.8060 | -24.42 | 0.027235 | 0.002590 | 95.9100 | 203.4 | 280.7 |
 | gemma-3-27b-it-q8ref | wikitext | file:Q4_K_M-imat | 4.8060 | 4.8060 | -24.03 | 0.034581 | 0.001272 | 93.3820 | 198.1 | 1532.3 |
 | gemma-3-27b-it-q8ref | python | file:Q4_K_M-imat | 4.8060 | 4.8060 | -24.03 | 0.015967 | 0.001205 | 96.5270 | 198.1 | 277.1 |
+| gemma-3-27b-it-q8ref | wikitext | ZBG128:b560s16 | 4.4998 | 4.4998 | -24.93 | 0.039241 | 0.001156 | 93.0880 | 1354.8 | 1145.4 |
+| gemma-3-27b-it-q8ref | python | ZBG128:b560s16 | 4.4998 | 4.4998 | -24.93 | 0.016613 | 0.001303 | 96.3590 | 1477.1 | 305.0 |
