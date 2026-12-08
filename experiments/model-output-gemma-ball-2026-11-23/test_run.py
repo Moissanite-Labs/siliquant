@@ -690,22 +690,23 @@ class TestAddendumArms(unittest.TestCase):
 class TestStreamArms(unittest.TestCase):
     """--stream-arms: sidecar-based arm writing must be byte-identical to write_copy."""
 
-    def _tiny_gguf(self, path):
+    def _tiny_gguf(self, path, cols=128):
+        R._load_ggufedit()
         import gguf
         rng = np.random.default_rng(7)
         writer = gguf.GGUFWriter(path, arch="gemma3")
         writer.add_tensor_info("token_embd.weight", (8, 4), np.dtype(np.float32), 8 * 4 * 4,
                                gguf.GGMLQuantizationType.F32)
-        writer.add_tensor_info("blk.0.attn_q.weight", (4, 128), np.dtype(np.float32), 4 * 128 * 4,
+        writer.add_tensor_info("blk.0.attn_q.weight", (4, cols), np.dtype(np.float32), 4 * cols * 4,
                                gguf.GGMLQuantizationType.F32)
-        writer.add_tensor_info("blk.0.ffn_down.weight", (4, 128), np.dtype(np.float32), 4 * 128 * 4,
+        writer.add_tensor_info("blk.0.ffn_down.weight", (4, cols), np.dtype(np.float32), 4 * cols * 4,
                                gguf.GGMLQuantizationType.F32)
         writer.write_header_to_file()
         writer.write_kv_data_to_file()
         writer.write_ti_data_to_file()
         writer.write_tensor_data(rng.standard_normal((8, 4)).astype(np.float32))
-        writer.write_tensor_data(rng.standard_normal((4, 128)).astype(np.float32))
-        writer.write_tensor_data(rng.standard_normal((4, 128)).astype(np.float32))
+        writer.write_tensor_data(rng.standard_normal((4, cols)).astype(np.float32))
+        writer.write_tensor_data(rng.standard_normal((4, cols)).astype(np.float32))
         writer.close()
 
     def test_streaming_writer_byte_parity(self):
@@ -759,6 +760,195 @@ class TestStreamArms(unittest.TestCase):
                  "--out-dir", td, "--stream-arms", "--dry-run"],
                 capture_output=True, text=True, check=True)
             self.assertIn('"arms"', p.stdout)
+
+    def test_ball_arm_records_other_tensors_that_differ_and_file_sha256(self):
+        """PREREG-1E invariant: ball arms must record other_tensors_that_differ == [] and file_sha256."""
+        R._load_ggufedit()
+        import gguf
+        for stream_arms in (False, True):
+            with self.subTest(stream_arms=stream_arms), tempfile.TemporaryDirectory() as td:
+                model = os.path.join(td, "tiny.gguf")
+                self._tiny_gguf(model, cols=256)
+                out_dir = os.path.join(td, "out")
+                wiki = os.path.join(td, "wiki.raw")
+                Path(wiki).write_text("hello world\n", encoding="utf-8")
+                cache_dir = os.path.join(out_dir, "cache")
+                os.makedirs(cache_dir, exist_ok=True)
+                Path(os.path.join(cache_dir, "gemma-3-27b-it-q8ref.wikitext.kld")).write_bytes(b"_log" + b"\x00" * 32)
+
+                scored_shas = []
+
+                def fake_score(eval_path, _kld_path, **_kwargs):
+                    scored_shas.append(R.sha256_of(eval_path))
+                    return ({"kl_mean": 0.02, "kl_mean_se": 0.001, "ppl": 7.4, "ppl_base": 7.3, "same_top": 95.0}, "")
+
+                argv = [
+                    "--model-id", "gemma-3-27b-it-q8ref",
+                    "--model-path", model,
+                    "--out-dir", out_dir,
+                    "--texts", "wikitext",
+                    "--wikitext-test", wiki,
+                    "--arms", "ZBG128:b560s16",
+                    "--workers", "1",
+                ]
+                if stream_arms:
+                    argv.append("--stream-arms")
+                args = R.parse_args(argv)
+                fake_evalkl = types.SimpleNamespace(score=fake_score)
+                with mock.patch.dict(sys.modules, {"evalkl": fake_evalkl}):
+                    R.run_sweep(args)
+
+                rows = [
+                    json.loads(line)
+                    for line in Path(os.path.join(out_dir, "results.jsonl")).read_text(encoding="utf-8").splitlines()
+                    if line.strip()
+                ]
+                self.assertEqual(len(rows), 1)
+                row = rows[0]
+                self.assertEqual(row["other_tensors_that_differ"], [])
+                self.assertRegex(row["file_sha256"], r"^[0-9a-f]{64}$")
+                self.assertEqual(row["file_sha256"], scored_shas[0])
+
+                # Negative check: mutating a non-block tensor must be reported in other_tensors_that_differ
+                mutated = os.path.join(td, "mutated.gguf")
+                rd = R._load_ggufedit().open_model(model)
+                tok = next(t for t in rd.tensors if t.name == "token_embd.weight")
+                changed = R._load_ggufedit().tensor_float(tok).copy()
+                changed[0, 0] += 1.0
+                R._load_ggufedit().write_copy(rd, mutated, {"token_embd.weight": changed})
+                self.assertEqual(R.other_tensors_that_differ(rd, mutated), ["token_embd.weight"])
+                self.assertIsInstance(gguf.GGUFReader(mutated), gguf.GGUFReader)
+
+
+class TestWishartImatrixRidge(unittest.TestCase):
+    """Wishart diagonal shrinkage H_a = (H + a*mean(H)*I)/(1+a) for imatrix column preconditioning."""
+
+    def test_column_scales_legacy_parity_and_validation(self):
+        rng = np.random.default_rng(11)
+        imp = np.exp(rng.standard_normal(128) * 2.0)
+        imp[0] = 0.0
+        legacy = np.maximum((imp / imp.mean()) ** 0.25, 0.01)
+        got_zero = R.column_scales_from_imp(imp, 0.25, ridge=0.0)
+        np.testing.assert_array_equal(got_zero, legacy)
+
+        shrunk = R.column_scales_from_imp(imp, 0.25, ridge=0.05)
+        expected_floor = (0.05 / 1.05) ** 0.25
+        self.assertGreaterEqual(float(shrunk.min()), expected_floor - 1e-12)
+        self.assertAlmostEqual(float(shrunk[0]), expected_floor, places=12)
+
+        for bad_ridge in (-0.01, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                R.column_scales_from_imp(imp, 0.25, ridge=bad_ridge)
+        with self.assertRaises(ValueError):
+            R.column_scales_from_imp(np.array([-1.0, 1.0]), 0.25, ridge=0.05)
+        self.assertIsNone(R.column_scales_from_imp(np.zeros(16), 0.25, ridge=0.05))
+
+    def test_wishart_ridge_cures_e8_coset_ghost_noise_on_shifted_hessian(self):
+        """E8 half-integer coset + floor=0.01 blows up on near-nullspace channels; ridge=0.05 cures it."""
+        rng = np.random.default_rng(7)
+        rows, cols = 64, 256
+        W = (rng.standard_normal((rows, cols)) * 0.04).astype(np.float32)
+        W64 = W.astype(np.float64)
+
+        h_train = 1.0 / (np.arange(1, cols + 1, dtype=np.float64) ** 2.5)
+        rng.shuffle(h_train)
+        dead = rng.choice(cols, size=6, replace=False)
+        h_train[dead] = 1e-12 * h_train.mean()
+        h_bar = float(h_train.mean())
+        h_shift = 0.99 * h_train + 0.01 * h_bar
+
+        def mse_db(Wh, h):
+            diff = W64 - Wh.astype(np.float64)
+            return 10.0 * float(np.log10(np.sum((diff ** 2) * h[None, :]) / np.sum((W64 ** 2) * h[None, :])))
+
+        s_floor = R.column_scales_from_imp(h_train, 0.25, ridge=0.0)
+        s_ridge = R.column_scales_from_imp(h_train, 0.25, ridge=0.05)
+
+        Wh_z_floor, _ = R.group_ball_round(W, "Z8", 128, 560, 16, colscale=s_floor)
+        Wh_e_floor, _ = R.group_ball_round(W, "E8", 128, 560, 16, colscale=s_floor)
+        Wh_z_ridge, _ = R.group_ball_round(W, "Z8", 128, 560, 16, colscale=s_ridge)
+        Wh_e_ridge, _ = R.group_ball_round(W, "E8", 128, 560, 16, colscale=s_ridge)
+
+        unw = np.ones(cols, dtype=np.float64)
+        e_floor_unw, z_floor_unw = mse_db(Wh_e_floor, unw), mse_db(Wh_z_floor, unw)
+        e_floor_shift, z_floor_shift = mse_db(Wh_e_floor, h_shift), mse_db(Wh_z_floor, h_shift)
+        e_ridge_unw, z_ridge_unw = mse_db(Wh_e_ridge, unw), mse_db(Wh_z_ridge, unw)
+        e_ridge_train, z_ridge_train = mse_db(Wh_e_ridge, h_train), mse_db(Wh_z_ridge, h_train)
+        e_ridge_shift, z_ridge_shift = mse_db(Wh_e_ridge, h_shift), mse_db(Wh_z_ridge, h_shift)
+
+        # Unregularized floor=0.01: E8 half-integer coset injects ghost noise worse than Z8
+        self.assertGreater(e_floor_unw, z_floor_unw + 4.0)
+        self.assertGreater(e_floor_shift, z_floor_shift + 3.0)
+
+        # Wishart ridge a=0.05: cuts shifted-Hessian MSE by > 8 dB (exact -8.39 dB here) and restores E8 < Z8
+        shift_improvement_db = e_floor_shift - e_ridge_shift
+        self.assertGreater(shift_improvement_db, 8.0)
+        self.assertLess(e_ridge_unw, z_ridge_unw - 0.4)
+        self.assertLess(e_ridge_train, z_ridge_train - 0.4)
+        self.assertLess(e_ridge_shift, z_ridge_shift - 0.4)
+
+    def test_imatrix_ridge_cli_and_sweep_provenance(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = subprocess.run(
+                [sys.executable, "-B", str(RUN_PATH), "--model-id", "m", "--model-path", os.path.join(td, "m.gguf"),
+                 "--out-dir", td, "--imatrix-ridge", "0.05", "--dry-run"],
+                capture_output=True, text=True, check=True)
+            plan = json.loads(p.stdout)
+            self.assertAlmostEqual(plan["imatrix_ridge"], 0.05, places=12)
+
+            p_bad = subprocess.run(
+                [sys.executable, "-B", str(RUN_PATH), "--model-id", "m", "--model-path", os.path.join(td, "m.gguf"),
+                 "--out-dir", td, "--imatrix-ridge", "-0.1", "--dry-run"],
+                capture_output=True, text=True)
+            self.assertNotEqual(p_bad.returncode, 0)
+
+            # End-to-end --metrics-only sweep records imatrix_ridge and plumbs it into _column_weights
+            rng = np.random.default_rng(9)
+            W = (rng.standard_normal((16, 256)) * 0.05).astype(np.float32)
+            imp = 1.0 / (np.arange(1, 257, dtype=np.float64) ** 2.5)
+            imp[:6] = 1e-12 * imp.mean()
+            fake_imat_tensors = [
+                types.SimpleNamespace(name="blk.0.attn_q.weight.in_sum2", data=imp),
+                types.SimpleNamespace(name="blk.0.attn_q.weight.counts", data=np.array([1.0], dtype=np.float64)),
+            ]
+            fake_gguf_mod = types.SimpleNamespace(GGUFReader=lambda _p: types.SimpleNamespace(tensors=fake_imat_tensors))
+            model_path = os.path.join(td, "fake.gguf")
+            Path(model_path).write_bytes(b"GGUF-fake")
+            cache_dir = os.path.join(td, "out", "cache")
+            os.makedirs(cache_dir, exist_ok=True)
+            Path(os.path.join(cache_dir, "gemma-3-27b-it-q8ref.wikitext.imatrix.gguf")).write_bytes(b"real-imat")
+            fake_reader = types.SimpleNamespace(tensors=[
+                types.SimpleNamespace(name="blk.0.attn_q.weight", shape=(256, 16), data=W,
+                                      tensor_type=types.SimpleNamespace(name="F16"))
+            ])
+            fake_ggufedit = types.SimpleNamespace(open_model=lambda _p: fake_reader, tensor_float=lambda t: t.data)
+
+            args = R.parse_args([
+                "--model-id", "gemma-3-27b-it-q8ref",
+                "--model-path", model_path,
+                "--out-dir", os.path.join(td, "out"),
+                "--texts", "wikitext",
+                "--arms", "hEBG128:b560s16",
+                "--imatrix-ridge", "0.05",
+                "--workers", "1",
+                "--metrics-only",
+            ])
+            try:
+                with mock.patch.object(R, "_load_ggufedit", return_value=fake_ggufedit), \
+                     mock.patch.dict(sys.modules, {"gguf": fake_gguf_mod, "evalkl": types.SimpleNamespace()}):
+                    R.run_sweep(args)
+            finally:
+                R._worker_init(None, None, None, None, 0.0)
+
+            rows = [
+                json.loads(line)
+                for line in Path(os.path.join(td, "out", "results.jsonl")).read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            self.assertEqual(len(rows), 1)
+            self.assertAlmostEqual(rows[0]["imatrix_ridge"], 0.05, places=12)
+            # With Wishart ridge=0.05, hEBG128 unweighted W-err stays healthy (< -22 dB, vs > -15 dB without ridge)
+            self.assertLess(rows[0]["weight_err_db_mean"], -22.0)
 
 
 class TestQ8RefStratum(unittest.TestCase):

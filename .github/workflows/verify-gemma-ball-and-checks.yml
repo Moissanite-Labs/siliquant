@@ -1,0 +1,57 @@
+name: Verify Gemma Ball Runner, Analyzer & Integrity Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-gemma-ball-3mode:
+    name: Gemma Ball Tests & Repo Checks (3x -I -B)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python test dependencies
+        run: |
+          set -euo pipefail
+          python3 -m pip install --no-cache-dir numpy gguf
+
+      - name: Run test_run.py, test_analyze.py, and test_results_receipts.py across 3 isolated modes
+        run: |
+          set -euo pipefail
+          export CUDA_VISIBLE_DEVICES=""
+          export PYTHONDONTWRITEBYTECODE=1
+          EXP="experiments/model-output-gemma-ball-2026-11-23"
+          for flags in "-I -B" "-I -O -B" "-I -B -W error"; do
+            echo "=== Running Gemma ball tests with python3 ${flags} ==="
+            python3 ${flags} "${EXP}/test_analyze.py" -v
+            python3 ${flags} "${EXP}/test_run.py" -v
+            python3 ${flags} "${EXP}/test_results_receipts.py" -v
+          done
+
+      - name: Run repository integrity checks across 3 isolated modes with byte-identical parity
+        run: |
+          set -euo pipefail
+          export CUDA_VISIBLE_DEVICES=""
+          export PYTHONDONTWRITEBYTECODE=1
+          for script in plan_before_data.py claim_ledger.py number_trace.py; do
+            echo "=== Checking checks/${script} across 3 modes ==="
+            python3 -I -B "checks/${script}" > "/tmp/${script}.1.out"
+            python3 -I -O -B "checks/${script}" > "/tmp/${script}.2.out"
+            python3 -I -B -W error "checks/${script}" > "/tmp/${script}.3.out"
+            cmp -s "/tmp/${script}.1.out" "/tmp/${script}.2.out"
+            cmp -s "/tmp/${script}.1.out" "/tmp/${script}.3.out"
+          done
