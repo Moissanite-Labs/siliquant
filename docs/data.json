@@ -603,6 +603,11 @@
       "url": "https://github.com/Moissanite-Labs/siliquant/tree/main/studies/hamming-construction-a-lattices"
     },
     {
+      "name": "heteroscedastic-ga-cw3840-ablation",
+      "title": "Heteroscedastic [H_8, D] != 0 Commutator Fix, Top-2% G&A KV Allocator, and CW(3840, 100) Regime Study",
+      "url": "https://github.com/Moissanite-Labs/siliquant/tree/main/studies/heteroscedastic-ga-cw3840-ablation"
+    },
+    {
       "name": "rtx3080-live-llm-a16-eval",
       "title": "Live Real-Weight Open LLM (Qwen2.5-0.5B & SmolLM2-360M) RTX 3080 sm_86 A_16 / Block-H2 / H_16 / E8_Had Evaluation & End-to-End CUDA Transcode Serving",
       "url": "https://github.com/Moissanite-Labs/siliquant/tree/main/studies/rtx3080-live-llm-a16-eval"
