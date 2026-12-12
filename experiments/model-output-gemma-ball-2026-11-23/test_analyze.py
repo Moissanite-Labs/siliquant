@@ -5,6 +5,7 @@ from fractions import Fraction as Q
 import importlib.util
 from io import StringIO
 import json
+from math import log
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -121,12 +122,23 @@ class ImpactTests(unittest.TestCase):
 
     def test_match_interpolation_bounds_and_nonmonotonic(self):
         points = [(Q(4), Q(1, 4)), (Q(9, 2), Q(1, 5)), (Q(5), Q(1, 10))]
-        self.assertEqual(a.matched_rate(points, Q(3, 20)), ("interpolated", Q(19, 4)))
+        expected_log = 4.5 + 0.5 * log(0.2 / 0.15) / log(0.2 / 0.1)
+        kind, rate = a.matched_rate(points, Q(3, 20))
+        self.assertEqual(kind, "interpolated")
+        self.assertAlmostEqual(float(rate), expected_log, places=12)
+        # Jensen's inequality: log-linear parity rate is strictly lower than linear on convex RD curves
+        self.assertEqual(a.matched_rate(points, Q(3, 20), log_linear=False), ("interpolated", Q(19, 4)))
+        self.assertLess(float(rate), float(Q(19, 4)))
+        self.assertEqual(a.matched_rate(points, Q(1, 5)), ("interpolated", Q(9, 2)))
         self.assertEqual(a.matched_rate(points, Q(1, 2)), ("bound", Q(4)))
         self.assertEqual(a.matched_rate(points, Q(1, 20)), ("not reached", None))
-        self.assertEqual(a.matched_rate(points[1:], Q(3, 20)), ("interpolated", Q(19, 4)))
+        kind2, rate2 = a.matched_rate(points[1:], Q(3, 20))
+        self.assertEqual(kind2, "interpolated")
+        self.assertAlmostEqual(float(rate2), expected_log, places=12)
         with self.assertRaisesRegex(ValueError, "at least two rates required"):
             a.matched_rate(points[:1], Q(1, 4))
+        with self.assertRaisesRegex(a.InvalidRateCurve, "positive KL"):
+            a.matched_rate([(Q(4), Q(1, 4)), (Q(5), Q(0))], Q(1, 10))
         for invalid in ([(4, 1), (5, 2)], [(4, 1), (5, 1)], [(4, 2), (4, 1)]):
             with self.subTest(invalid=invalid), self.assertRaises(a.InvalidRateCurve):
                 a.matched_rate(invalid, 1)
@@ -148,7 +160,7 @@ class ImpactTests(unittest.TestCase):
         low = synthetic_row(variant=a.PLAIN4, bits_per_weight=4, kl_mean=0.3)
         high = synthetic_row(variant=a.PLAIN, bits_per_weight=4.5, kl_mean=0.1)
         report = a.impact(a.load_rows([baseline + low + high]), model, {})
-        self.assertIn(f"| Plain / {a.Q4} | 4.2500 | 0.2500 | 5.56% | interpolated |", report)
+        self.assertIn(f"| Plain / {a.Q4} | 4.1845 | 0.3155 | 7.01% | interpolated |", report)
         report = a.impact(a.load_rows([baseline + high]), model, {})
         self.assertNotIn(f"Plain / {a.Q4}", report)
 
@@ -171,7 +183,7 @@ class ImpactTests(unittest.TestCase):
             raw += synthetic_row(variant=arm, bits_per_weight=rate, kl_mean=kl)
         report = a.impact(a.load_rows([raw]), "gemma-3-270m-it", {})
         self.assertIn(f"| Plain / {a.Q4} | — | — | — | unavailable:", report)
-        self.assertIn(f"| Real matrix / {a.Q4} | 4.1923 | 0.3077 | 6.84% | interpolated |", report)
+        self.assertIn(f"| Real matrix / {a.Q4} | 4.1520 | 0.3480 | 7.73% | interpolated |", report)
         self.assertIn(f"| {a.PLAIN} → {a.Q4} |", report)
         self.assertIn(f"| {a.MATRIX} → {a.RAND} |", report)
 
@@ -219,6 +231,63 @@ class ImpactTests(unittest.TestCase):
             self.assertIn("PPL vs BF16 (%)", report)
             self.assertNotIn("PPL vs F16", report)
             self.assertIn("-20.00 / +0.00", report)
+
+    def test_27b_q8ref_addendum_arms_and_prereg_1e_log_linear(self):
+        model = "gemma-3-27b-it-q8ref"
+        raw = b"".join([
+            synthetic_row(model_id=model, variant=a.Q4IMAT_16, bits_per_weight=4.806048387096774,
+                          kl_mean=0.031029, kl_mean_se=0.001252, file_sha256="d" * 64,
+                          source_file_sha256="e" * 64, other_tensors_that_differ=[]),
+            synthetic_row(model_id=model, variant=a.MATRIX4, bits_per_weight=4.0019,
+                          kl_mean=0.042411, kl_mean_se=0.001309, file_sha256="1" * 64,
+                          other_tensors_that_differ=[]),
+            synthetic_row(model_id=model, variant=a.MATRIX, bits_per_weight=4.5018,
+                          kl_mean=0.021905, kl_mean_se=0.000939, file_sha256="2" * 64,
+                          other_tensors_that_differ=[]),
+            synthetic_row(model_id=model, variant=a.HEBG4, bits_per_weight=4.0013,
+                          kl_mean=0.039910, kl_mean_se=0.002316, file_sha256="3" * 64,
+                          other_tensors_that_differ=[]),
+            synthetic_row(model_id=model, variant=a.HEBG, bits_per_weight=4.5019,
+                          kl_mean=0.019999, kl_mean_se=0.000748, file_sha256="4" * 64,
+                          other_tensors_that_differ=[], imatrix_ridge=0.05),
+            synthetic_row(model_id=model, variant=a.HA16, bits_per_weight=4.5018,
+                          kl_mean=0.019100, kl_mean_se=0.000700, file_sha256="5" * 64,
+                          other_tensors_that_differ=[]),
+            synthetic_row(model_id=model, variant=a.Q4_16, bits_per_weight=4.5,
+                          kl_mean=0.085705, kl_mean_se=0.002470, file_sha256="6" * 64,
+                          source_file_sha256="7" * 64, other_tensors_that_differ=[]),
+            synthetic_row(model_id=model, variant=a.Q4KM_16, bits_per_weight=4.806048387096774,
+                          kl_mean=0.055281, kl_mean_se=0.001724, file_sha256="8" * 64,
+                          source_file_sha256="9" * 64, other_tensors_that_differ=[]),
+        ])
+        rows = a.load_rows([raw])
+        report = a.impact(rows, model, {}, reference="Q8_0")
+        self.assertIn("PPL vs Q8_0 (%)", report)
+        self.assertIn(f"| Real matrix / {a.Q4IMAT_16} | 4.2383 | 0.5677 | 11.81% | interpolated |", report)
+        self.assertIn(f"| Real matrix E8 / {a.Q4IMAT_16} | 4.1837 | 0.6224 | 12.95% | interpolated |", report)
+        self.assertIn(f"| {a.HA16} → {a.Q4IMAT_16} |", report)
+
+        # Fail-closed validation on new fields and addendum arms
+        for bad, diag in (
+            (synthetic_row(model_id=model, variant=a.HEBG, imatrix_sha256=""), "missing or invalid imatrix_sha256"),
+            (synthetic_row(model_id=model, variant=a.HA16, imatrix_sha256=""), "missing or invalid imatrix_sha256"),
+            (synthetic_row(model_id=model, variant=a.Q4IMAT_16, file_sha256="d" * 64,
+                           other_tensors_that_differ=[], imatrix_sha256=""), "missing or invalid imatrix_sha256"),
+            (synthetic_row(model_id=model, variant=a.Q4_16, file_sha256="d" * 64,
+                           source_file_sha256="bad", other_tensors_that_differ=[]), "invalid source_file_sha256"),
+            (synthetic_row(model_id=model, variant=a.HEBG, imatrix_ridge=-0.05), "negative imatrix_ridge"),
+        ):
+            with self.subTest(diag=diag), self.assertRaisesRegex(ValueError, diag):
+                a.load_rows([bad])
+
+    def test_committed_out_jsonl_files_validate(self):
+        out_root = Path(__file__).resolve().parent / "out"
+        files = sorted(out_root.rglob("results.jsonl"))
+        self.assertGreater(len(files), 0)
+        for path in files:
+            with self.subTest(path=str(path)):
+                rows = a.load_rows([path.read_bytes()])
+                self.assertGreater(len(rows), 0)
 
 
 if __name__ == "__main__":
