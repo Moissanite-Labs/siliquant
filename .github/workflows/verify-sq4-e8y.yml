@@ -20,6 +20,8 @@ jobs:
     env:
       CUDA_VISIBLE_DEVICES: ""
       OMP_NUM_THREADS: "1"
+      WEIGHTS: "0"
+      TRITON_DEFAULT_FP_FUSION: "1"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,3 +36,8 @@ jobs:
           python -m pip install -e '.[e8y]'
       - run: make test-e8y
       - run: python -I -B tests/test_sq4_e8y_models.py
+      - name: Check CUDA code generation and packed arithmetic offline
+        run: |
+          python -m pip install triton==3.9.0
+          python -I -B tests/compile_sq4_e8y_triton.py
+          TRITON_INTERPRET=1 python -I -B tests/compile_sq4_e8y_triton.py

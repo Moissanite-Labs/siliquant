@@ -38,12 +38,20 @@ The loader uses empty parameters, memory-mapped safetensors, strict assignment a
 
 * `backend="auto"` uses Triton on supported NVIDIA devices (SM80 or newer), the adjacent C library on CPU, and a tiled PyTorch implementation when the corresponding accelerator is absent. Use `"triton"`, `"cpu"` or `"torch"` explicitly to test a path. The native paths never allocate a dense weight tensor.
 * `make e8y` builds `siliquant/libsq4e8y.so`. The C11 implementation selects AVX-512F, AVX2 with FMA or scalar code at runtime. Each call owns its scratch buffer of $BK$ floats. Packing the even and odd transformed coordinates separately avoids interleaving the two nibbles inside each dot product. After every 1,024 columns the kernel adds the FP32 partial sum to a scalar FP64 total. Set `threads=` or `OMP_NUM_THREADS` to change the default of one. For a serial build use `make -B e8y E8Y_OMP=` and one thread.
-* Triton uses one warp per row for batches up to eight and reduces disjoint split-K partials, at most $8BM$ floats. Larger batches reuse the decoded tile in an IEEE FP32 dot product. The first call includes JIT compilation and tile selection.
+* Triton transforms the input in FP32. It retains the input dtype for dispatch, so a BF16 prompt and an FP32 parity check take different paths. The first call includes compilation and tile selection.
 * `backend="reference"` reconstructs at most 128 rows at once and uses the original weight-side rounding and PyTorch linear operation. It is a slower compatibility check.
+
+### CUDA
+
+For $B\leq 8$ a warp reads four rows. Each lane loads the 16 bytes belonging to a subscale. The transform writes the eight coordinates in separate planes so the lane can read the corresponding four activations together. At $2^{23}$ consecutive FP32 numbers are one unit apart. Putting a nibble in mantissa bits 1–4 and the coset in bit 0, then subtracting $2^{23}+16$, gives the signed coordinate exactly. Since 32 coordinates share a scale, we can apply it once to their partial dot product. Triton tunes the row count and up to eight K partitions per shape and architecture. Each partition writes its own FP32 partials, at most $8BM$ floats in all.
+
+For larger batches a program decodes 64 or 128 columns inside the K loop. The BF16 kernel accumulates `tl.dot(Q, X.T, acc)` in FP32. Putting the output rows first lets a 64-row tile use Hopper WGMMA even for a 16-token prompt. Short prompts can split K up to four ways to occupy more SMs. FP16 needs care because the transformed input can exceed 65,504 and the weight floor is $10^{-12}$. The kernel scales each tile row by a power of two before the FP16 dot and restores the scale on the FP32 partial. FP32 inputs keep IEEE dot products with separate tile sums.
+
+Both kernels correct each reciprocal product with the residual from a fused multiply-add. This preserves the two scale rounding steps. The 144-byte stride preserves 16-byte alignment across superblocks. A misaligned view gets a contiguous aligned copy. The on-disk layout is unchanged.
 
 ### Where BF16 changes the result
 
-The identity above holds in real arithmetic. In the checkpoint loader, rounding $QHD_a^{-1}$ to BF16 **before** multiplying by $X$ introduces a separate rounding error in every weight. Moving $H$ to the input and rounding the output cannot recover those individual errors. Even a sum of two products may round differently. The packed kernels decode the same bytes but do not promise bit-identical BF16 logits or generated tokens.
+The identity above holds in real arithmetic. In the checkpoint loader, rounding $QHD_a^{-1}$ to BF16 **before** multiplying by $X$ introduces a separate rounding error in every weight. Moving $H$ to the input and rounding the output cannot recover those individual errors. CUDA prefill also rounds the two rotated operands to the Tensor Core input dtype. Even a sum of two products may round differently. The packed kernels decode the same bytes but do not promise bit-identical BF16 logits or generated tokens.
 
 With seed 2026, four real projections and batches 1, 2, 3, 4, 8, 32 and 128, the largest absolute difference from dense FP32 was $9.78\times10^{-6}$ on AVX-512F and $8.95\times10^{-6}$ or less on AVX2. For BF16 inputs the AVX-512F output differed from the dense BF16 result at 1,742,557 of 4,101,120 positions, with a maximum absolute difference of 0.125. The compatibility path had zero mismatches in that run. Different GEMM implementations and reduction orders may change these observations. Neither the FP32 threshold nor the BF16 count is a bound on arbitrary inputs.
 
@@ -69,20 +77,29 @@ The single-thread BF16 comparison gives 1.59–1.72× for decode and 2.00–2.21
 ```bash
 make test-e8y sanitize-e8y
 python3 -I -B tests/test_sq4_e8y_models.py
-CUDA_VISIBLE_DEVICES='' python3 -I -B tests/compile_sq4_e8y_triton.py
+CUDA_VISIBLE_DEVICES='' python3 -I -B tests/compile_sq4_e8y_triton.py --sass
 CUDA_VISIBLE_DEVICES='' TRITON_INTERPRET=1 python3 -I -B tests/compile_sq4_e8y_triton.py
 OMP_NUM_THREADS=1 OMP_WAIT_POLICY=PASSIVE python3 -I -B harness/bench_sq4_e8y.py --threads 1 4 --compat --chunk-rows 128 --repeats 9 --model-dir "$QWEN" --model-dir "$GEMMA"
 ```
 
-Set `QWEN` and `GEMMA` to the two local checkpoint directories. Omit both `--model-dir` arguments for synthetic parity-valid blocks or add `--rows 64` for a small slice. Only the benchmark constructs dense baselines. It reads one projection at a time and checks FP32 absolute error against $10^{-5}$. Use `--compat` to check the tiled BF16 result, or `--require-exact-bf16` to fail on any fused BF16 difference.
+Set `QWEN` and `GEMMA` to local checkpoint directories, or omit both `--model-dir` arguments for synthetic parity-valid blocks. The benchmark reads one projection at a time. `--rows 64` limits a projection to 64 output rows. `--chunk-rows` bounds scratch space for unpacking the dense baselines.
 
-For an H200 or another supported CUDA device, run the following after installing the CUDA dependencies.
+For a synthetic CUDA comparison, run
 
 ```bash
-python3 -I -B harness/bench_sq4_e8y.py --device cuda --model-dir "$QWEN" --model-dir "$GEMMA" --chunk-rows 128 --repeats 25 --time-batches 1 2 4 8 32 128
+python3 -I -B tests/test_sq4_e8y_cuda.py
+python3 -I -B harness/bench_sq4_e8y.py --device cuda \
+  --shape 4096x4096 --shape 10240x4096 --shape 12288x4096 \
+  --shape 2560x10240 --shape 4096x12288 \
+  --batches 1 4 8 16 32 128 --time-batches 1 4 8 16 32 128 \
+  --warmup 5 --repeats 25 --chunk-rows 128
 ```
 
-The offline check compiled 32 binaries across SM80, SM86, SM89 and SM90 with Triton 3.9. The CPU interpreter checked the activation transform, split reductions, odd batches and partial row tiles. CUDA hardware timing and parity remain unverified.
+Each timing record gives the median (`*_ms`) and 90th percentile (`*_p90_ms`) after warmup. CUDA events bracket each call on the current stream. The host waits for the last event once per set of interleaved trials. `fused` includes the BF16 input transform, reduction and output cast. `bf16` and `fp32` use resident dense PyTorch linear projections. `python` unpacks 128 rows at a time on the same device and multiplies them on each call. `unpack_once_ms` times the separate CPU reconstruction. Effective GB/s counts one pass over each weight representation and TFLOP/s counts $2BMK$ operations. Cache hits, repeated reads and intermediate traffic can all affect the measured time.
+
+For each FP32 reference element $r$, the absolute error must be below $10^{-5}$ for $|r|\leq 1$ and below $10^{-5}+2\epsilon_{32}|r|$ otherwise. `max_rel_fp32` is the largest elementwise relative error over nonzero references. Near cancellation this can be much larger than `rel_linf_fp32`, the maximum absolute error divided by the largest reference magnitude. `bf16_rel_l2_vs_fp32` compares the timed BF16 path with dense FP32 using the same BF16-rounded input. Use `--compat` to check weight-side BF16 rounding or `--require-exact-bf16` to fail on any fused BF16 difference.
+
+The offline check uses Triton 3.9. Omit `--sass` if `cuobjdump` is unavailable. The checks cover vector payload loads, asynchronous copies and Tensor Core instructions on SM80, SM86, SM89 and SM90. The CPU interpreter checks every nibble of an identity projection, uneven K splits, partial tiles and FP16 range. Run the CUDA test and benchmark on the target device to establish numerical parity and throughput there.
 
 ## Standalone checkpoint bundle
 

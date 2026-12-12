@@ -236,7 +236,7 @@ class SiliQuantE8YLinear(nn.Module):
             if self.backend == "reference":
                 result = _reference_linear(flat, packed, inv, self.bias)
             else:
-                result = self._project(flat.float().resolve_neg().contiguous(), packed, inv)
+                result = self._project(flat.resolve_neg().contiguous(), packed, inv)
                 if self.bias is not None:
                     result = result + self.bias.float()
         return result.to(x.dtype).view(*x.shape[:-1], len(packed))
@@ -262,6 +262,7 @@ class SiliQuantE8YLinear(nn.Module):
                     return linear(x, packed, inv)
             elif backend == "triton":
                 raise RuntimeError("Triton SQ4_E8Y requires CUDA sm80 or newer")
+        x = x.float()
         if x.device.type == "cpu" and backend in ("auto", "cpu"):
             try:
                 lib = _native()
