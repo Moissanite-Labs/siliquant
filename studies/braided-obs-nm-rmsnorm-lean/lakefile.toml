@@ -1,0 +1,11 @@
+name = "braided_obs_nm_rmsnorm"
+defaultTargets = ["BraidedObsNmRmsnorm", "VerifyAxioms"]
+
+[leanOptions]
+warningAsError = true
+
+[[lean_lib]]
+name = "BraidedObsNmRmsnorm"
+
+[[lean_lib]]
+name = "VerifyAxioms"
