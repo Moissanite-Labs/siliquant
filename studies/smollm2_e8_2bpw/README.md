@@ -31,16 +31,32 @@ The [native kernel](native/planes.h) transposes compressed bytes at load time. T
 
 This repository is local and self-contained apart from explicitly pinned input data, external software and CPU features. It ships no parameter arrays. [SHA256SUMS](SHA256SUMS) covers all other tracked files. The two Git stages separate registration from test observations. The [test seal](results/test/seal.json) identifies the prior commit, and the evaluator checks the scoring source against that commit. Historical E15, Q2_K and FP32 aggregate results were public to the experimenter before registration. No fresh test score informed fitting or selection.
 
-Use a little-endian x86-64 CPU with AVX-512 VNNI, VBMI, BITALG and the other native instructions selected by the compiler. The Makefile uses GCC, pthreads, OpenMP and a local Python environment with NumPy, SciPy, Arrow parquet support, tokenizers and CPU tensor operations. Every Python command uses isolated mode, bytecode disabled, an empty GPU visibility setting and offline mode. Input paths are arguments. No repository outside this tree is needed at runtime.
+Use a little-endian x86-64 CPU with AVX-512 VNNI, VBMI, BITALG and the other native instructions selected by the compiler. The Makefiles and `check.sh` use GCC, pthreads, OpenMP and `PYTHON` (defaulting to `python3`, override via `PYTHON=/path/to/python3`) in an environment with NumPy, SciPy, Arrow parquet support, tokenizers and CPU tensor operations. Every Python command uses isolated mode, bytecode disabled, an empty GPU visibility setting and offline mode. Input paths are arguments. No repository outside this tree is needed at runtime.
+
+### Model-free smoke tests
+
+These targets run on a clean checkout with no external model cache or fitted packs (and no Python dependencies beyond `sha256sum`, `make`, and GCC):
 
 ```sh
 sha256sum -c SHA256SUMS
 make all
-make inputs REFERENCE=/path/to/pinned-cache TOKENIZER=/path/to/tokenizer.json PARQUET=/path/to/validation.parquet
-make capture fit
-make verify
+make smoke
 ```
 
-The reference directory contains model.safetensors, cal.npy, eval.npy and the eight pinned binary streams listed in [inputs.json](results/inputs.json), each with its key plus the .bin suffix. Preparation links them read-only by convention and extracts validation from the local corpus. Generated packs, intermediates and libraries stay under ignored cache/ and build/ directories. The current workspace already has these inputs and builds. For an existing cache, `make verify` runs the three isolated audits directly. It uses stored scores and exercises real code mutants, with no further test inference. [Determinism log](results/check.log) · [Mutation runs](results/mutation_modes.txt) · [Exhaustive numerical checks](results/numeric.json).
+`make all` compiles the C11 shared libraries (`build/fit.so`, `build/batch.so`, `build/teacher.so`, `build/decode.so`) with `-Wall -Wextra -Werror`. `make smoke` builds and runs the standalone C11 ASan/UBSan harness covering rank inversion, rotations, nearest-codeword search, feedback, revisit, and group normal equations.
+
+### Cache-backed verification and full reproduction
+
+Every Python target (`make numeric`, `make -C native sanity`, `make verify`, `make diagnostics`, and full reproduction) imports `common.py` (which is SHA-locked in `registration.json` and verifies the pinned `cache/model.safetensors` header on import), so those targets require populating `cache/` first with the pinned model cache (`model.safetensors`, `cal.npy`, `eval.npy`, and the eight pinned binary streams listed in [inputs.json](results/inputs.json), each with its key plus the `.bin` suffix), tokenizer, and validation parquet:
+
+```sh
+make inputs PYTHON=/path/to/python3 REFERENCE=/path/to/pinned-cache TOKENIZER=/path/to/tokenizer.json PARQUET=/path/to/validation.parquet
+make numeric PYTHON=/path/to/python3
+make -C native sanity PYTHON=/path/to/python3
+make capture fit PYTHON=/path/to/python3
+make verify PYTHON=/path/to/python3
+```
+
+Preparation links the pinned inputs read-only by convention and extracts validation from the local corpus. Generated packs, intermediates and libraries stay under ignored `cache/` and `build/` directories. Once `cache/` and `build/` are populated, `make verify` (or `PYTHON=/path/to/python3 bash check.sh`) runs the three isolated audit modes directly: it checks the stored score ledger and fitted stream hashes and exercises real C code mutants with no further test inference. [Determinism log](results/check.log) · [Mutation runs](results/mutation_modes.txt) · [Exhaustive numerical checks](results/numeric.json).
 
 For a full independent reproduction use a fresh working copy at the registration commit with the build recipes from this revision. After inputs, capture and fit, `make validation` recreates the diagnostics. `make test` requires the committed registration, exact wire digests and matching validation results. It refuses an existing test directory. The published tree already contains that directory. `make diagnostics` rebuilds the traces, sanitizer runs, mutations and timings. `make reports` rebuilds the score ledger and timing report. Fresh timings, RSS and runtime receipts can differ. Reproducing the frozen byte streams requires the same numerical environment. See [software versions](results/environment.json).

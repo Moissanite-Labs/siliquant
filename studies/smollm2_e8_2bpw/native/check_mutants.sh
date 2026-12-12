@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES="" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
-python_bin="${PYTHON:-$HOME/.venvs/aletheia-gpu/bin/python3}"
+python_bin="${PYTHON:-python3}"
 "$python_bin" -I -B mutants.py --record > ../build/mutants.default
 "$python_bin" -I -O -B mutants.py > ../build/mutants.optimized
 "$python_bin" -I -B -W error mutants.py > ../build/mutants.strict

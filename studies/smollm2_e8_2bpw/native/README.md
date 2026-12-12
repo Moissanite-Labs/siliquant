@@ -25,13 +25,14 @@ The adaptive queue assigns chunks of 64 rows at width 576 and 32 rows at width 1
 
 ## Reproduction
 
-After preparing the offline inputs, fitting and building the root library, run from the repository root.
+Compile the C11 decoder library (`build/decode.so`) model-free with `make -C native all` (or `make all` from `studies/smollm2_e8_2bpw/`). The Python-driven checks below (`sanity` via `polar.py`, plus `parity`/`sanitize`/`mutants`/`profile`/`bench`/`audit.py`) import the SHA-locked `common.py` and therefore require preparing the offline model cache first (`make inputs`, plus `make capture fit` for the full-model targets); pass `PYTHON=/path/to/python3` if `python3` on `PATH` does not hold the required packages:
 
 ```sh
-make -C native parity sanitize
-make -C native mutants
-make -C native profile bench
-CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 "$HOME/.venvs/aletheia-gpu/bin/python3" -I -B native/audit.py
+make -C native sanity PYTHON=/path/to/python3
+make -C native parity sanitize PYTHON=/path/to/python3
+make -C native mutants PYTHON=/path/to/python3
+make -C native profile bench PYTHON=/path/to/python3
+CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 "${PYTHON:-python3}" -I -B native/audit.py
 ```
 
 [engine.py](engine.py) takes two prefix IDs exclusively from calibration, uses independent NumPy projections, and compares all raw dots, transformed inputs, quantized ticks, step sizes, head logits and greedy IDs on three steps at 1T/8T. Equality includes the raw floating-point bit patterns. The standalone C harness also tests all 65,536 rank/sign pairs with signed activation endpoints, all-zero ticks, both widths and both group sizes. Leak detection is enabled for this harness and disabled when preloading the sanitizers into the Python interpreter. The mutation suite recompiles individual C source changes and requires rejection at both thread counts, in three isolated interpreter modes.

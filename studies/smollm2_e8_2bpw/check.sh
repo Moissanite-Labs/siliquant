@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES="" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
-python_bin="${PYTHON:-$HOME/.venvs/aletheia-gpu/bin/python3}"
+python_bin="${PYTHON:-python3}"
 audit_mode() {
     "$python_bin" "$@" numeric.py
     "$python_bin" "$@" native/mutants.py

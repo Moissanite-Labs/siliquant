@@ -1,5 +1,5 @@
 CC = gcc
-PYTHON ?= $(HOME)/.venvs/aletheia-gpu/bin/python3
+PYTHON ?= python3
 PY = $(PYTHON) -I -B
 export CUDA_VISIBLE_DEVICES :=
 export HF_HUB_OFFLINE := 1
@@ -34,6 +34,6 @@ bench: $(TARGET)/decode.so
 	$(PY) engine.py --time
 	$(PY) native_report.py
 mutants: $(TARGET)/decode.so
-	PYTHON=$(PYTHON) bash check_mutants.sh
+	PYTHON="$(PYTHON)" bash check_mutants.sh
 profile: $(TARGET)/decode.so $(TARGET)/gather.so $(TARGET)/scalar.so
 	$(PY) kernel_profile.py

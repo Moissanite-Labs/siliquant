@@ -1,12 +1,13 @@
 CC = gcc
-PY = $(HOME)/.venvs/aletheia-gpu/bin/python3 -I -B
+PYTHON ?= python3
+PY = $(PYTHON) -I -B
 export CUDA_VISIBLE_DEVICES :=
 export HF_HUB_OFFLINE := 1
 export OMP_NUM_THREADS := 1
 export OPENBLAS_NUM_THREADS := 1
 CFLAGS := -O3 -march=native -std=c11 -Wall -Wextra -Werror -ffp-contract=off -fopenmp -fPIC
 all: build/fit.so build/batch.so build/teacher.so
-	$(MAKE) -C native all
+	$(MAKE) -C native PYTHON="$(PYTHON)" all
 
 build/fit.so: lattice.c e8.h encode.c
 	mkdir -p build
@@ -66,10 +67,10 @@ reports:
 	$(PY) figure.py
 	$(PY) native/native_report.py
 diagnostics: all smoke
-	$(MAKE) -C native parity sanitize mutants profile bench
-	$(MAKE) batch-check
+	$(MAKE) -C native PYTHON="$(PYTHON)" parity sanitize mutants profile bench
+	$(MAKE) PYTHON="$(PYTHON)" batch-check
 verify: all
-	bash check.sh
+	PYTHON="$(PYTHON)" bash check.sh
 checksums:
 	git ls-files -z -- ':!SHA256SUMS' | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS
 	sha256sum -c SHA256SUMS
