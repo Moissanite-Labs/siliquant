@@ -1,0 +1,46 @@
+name: verify ternary A16 carving study
+
+on:
+  pull_request:
+    paths:
+      - studies/ternary-a16-carving-lockout/**
+      - .github/workflows/verify-ternary-a16-carving.yml
+  push:
+    branches:
+      - main
+    paths:
+      - studies/ternary-a16-carving-lockout/**
+      - .github/workflows/verify-ternary-a16-carving.yml
+
+permissions:
+  contents: read
+
+jobs:
+  offline-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 3-mode isolated certificate check and test suite (the Lean build is not run here)
+        env:
+          CUDA_VISIBLE_DEVICES: ""
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          cd studies/ternary-a16-carving-lockout
+          python3 -I -B verify_s163_ternary_a16_carving.py --check --json > /tmp/tc1.json
+          python3 -I -O -B verify_s163_ternary_a16_carving.py --check --json > /tmp/tc2.json
+          python3 -I -B -W error verify_s163_ternary_a16_carving.py --check --json > /tmp/tc3.json
+          cmp -s /tmp/tc1.json /tmp/tc2.json
+          cmp -s /tmp/tc1.json /tmp/tc3.json
+          cmp -s /tmp/tc1.json s163_ternary_a16_carving_certificate.json
+          rm -f /tmp/tc1.json /tmp/tc2.json /tmp/tc3.json
+          python3 -I -B test_s163_ternary_a16_r5.py
+          python3 -I -O -B test_s163_ternary_a16_r5.py
+          python3 -I -B -W error test_s163_ternary_a16_r5.py
+          cd ../..
+          test -z "$(git status --porcelain)"

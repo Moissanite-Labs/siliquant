@@ -603,6 +603,11 @@
       "url": "https://github.com/Moissanite-Labs/siliquant/tree/main/studies/hamming-construction-a-lattices"
     },
     {
+      "name": "kv-cache-kbias-had16-v720-showdown",
+      "title": "KV-Cache Linear-RoPE k_bias Separation, Full-128D Hadamard and Paley vs. V720-64B Pareto Showdown, and Zero-Label QA Self-Distillation Falsification",
+      "url": "https://github.com/Moissanite-Labs/siliquant/tree/main/studies/kv-cache-kbias-had16-v720-showdown"
+    },
+    {
       "name": "kv-ropebias-had16-s220-s222",
       "title": "Exact 0-bpw Linear-RoPE k_bias Separation & Sloane Had.16.3 2-Bit / 2.56-Bit KV-Cache (S220–S222)",
       "url": "https://github.com/Moissanite-Labs/siliquant/tree/main/studies/kv-ropebias-had16-s220-s222"
@@ -641,6 +646,11 @@
       "name": "s79-2dsd-multipole-dense-sparse-laws",
       "title": "Exact Operator & Roofline Laws for 2DSD, Dense-and-Sparse CSR vs. siliquant, and Fast-Multipole Attention (Lean 4.36.0 Formal Companion)",
       "url": "https://github.com/Moissanite-Labs/siliquant/tree/main/studies/s79-2dsd-multipole-dense-sparse-laws"
+    },
+    {
+      "name": "ternary-a16-carving-lockout",
+      "title": "Ternary A_16 Extended-Hamming Sign-Flip Switch vs. Clip-at-Zero Lockout (Lean 4.36.0 & Exact Pure-Z/Q Verification)",
+      "url": "https://github.com/Moissanite-Labs/siliquant/tree/main/studies/ternary-a16-carving-lockout"
     },
     {
       "name": "track-s20b-gate8-live-eval",

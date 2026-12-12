@@ -1,6 +1,6 @@
 # Exact `0-bpw` Linear-RoPE `k_bias` Separation & `Sloane Had.16.3` 2-Bit / 2.56-Bit KV-Cache (`S220`–`S222`)
 
-Raw 2-bit KV-cache quantization collapses on `Qwen/Qwen2.5-1.5B-Instruct` (`WT2 L=2048 PPL = 21,926.249`, `Passkey = 0/40`, `L0 K_sig SQNR = -27.04 dB`) not because the 2-bit codebook is too coarse for attention keys, but because Layer-0 carries a massive static key bias ($\|b_k\|_2 = 1{,}102.7$, $\max |b_{k,i}| = 316$) that swamps the token-varying signal $W_k h_t$ inside every quantization block.
+On the tested Qwen/Qwen2.5-1.5B-Instruct setup, raw 2-bit KV-cache quantization collapsed (WT2 L=2048 PPL 21,926.249; passkey 0/40). Layer 0 carries a large static key bias, and the bias-separated configuration with sink handling recovered much of the loss. This does not rule out codebook coarseness or isolate every contribution; later stages still miss some registered gates.
 
 Because rotary position embedding $R_t \in SO(d)$ is linear on each head's $2\times 2$ frequency planes, the key bias splits out analytically at **`0.0000 bpw`** (it is already stored in model weights):
 
