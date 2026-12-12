@@ -45,6 +45,7 @@ test-e8y: e8y
 	$(CC) $(E8Y_CFLAGS) $(E8Y_OMP) $(E8Y_SRC) tests/test_sq4_e8y.c -lm -o build/test_sq4_e8y_cpu
 	./build/test_sq4_e8y_cpu
 	CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 $(PYTHON) -I -B tests/test_sq4_e8y.py
+	CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 $(PYTHON) -I -B tests/test_bench_sq4_e8y.py
 
 sanitize-e8y:
 	mkdir -p build
