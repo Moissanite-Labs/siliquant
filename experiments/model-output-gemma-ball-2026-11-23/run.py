@@ -565,16 +565,21 @@ def _load_ggufedit():
 
 
 _worker_tensor_dir = None
+_worker_imatrix_ridge = 0.0
 
 
-def _worker_init(model_path, imatrix_real_path, imatrix_rand_path, tensor_dir=None):
-    global _worker_model_path, _worker_reader, _worker_imatrix_real_path, _worker_imatrix_rand_path, _worker_imatrix_cache, _worker_tensor_dir
+def _worker_init(model_path, imatrix_real_path, imatrix_rand_path, tensor_dir=None, imatrix_ridge=0.0):
+    global _worker_model_path, _worker_reader, _worker_imatrix_real_path, _worker_imatrix_rand_path, _worker_imatrix_cache, _worker_tensor_dir, _worker_imatrix_ridge
+    ridge = float(imatrix_ridge)
+    if not math.isfinite(ridge) or ridge < 0.0:
+        raise ValueError(f"imatrix_ridge must be finite and >= 0, got {imatrix_ridge!r}")
     _worker_model_path = model_path
     _worker_reader = None
     _worker_imatrix_real_path = imatrix_real_path
     _worker_imatrix_rand_path = imatrix_rand_path
     _worker_imatrix_cache = {}
     _worker_tensor_dir = tensor_dir
+    _worker_imatrix_ridge = ridge
 
 
 def _get_reader():
@@ -597,7 +602,35 @@ def _matrix_of(t):
     )
 
 
-def _column_weights(name, cols, power, which="real"):
+def column_scales_from_imp(imp, power, ridge=0.0, floor=0.01):
+    """Compute per-column preconditioning scales from diagonal imatrix importances.
+
+    With ridge == 0.0, matches the legacy formula max((imp / mean(imp))**power, floor).
+    With ridge > 0.0, applies Wishart diagonal shrinkage H_a = (H + a * mean(H) * I) / (1 + a)
+    so near-nullspace calibration channels do not trigger O(s_j^-2) inverse-scale blowup on
+    shifted-coset lattices such as E8.
+    """
+    if not math.isfinite(ridge) or ridge < 0.0:
+        raise ValueError(f"imatrix_ridge must be finite and >= 0, got {ridge!r}")
+    if not math.isfinite(floor) or floor <= 0.0:
+        raise ValueError(f"column scale floor must be finite and > 0, got {floor!r}")
+    arr = np.asarray(imp, dtype=np.float64)
+    if arr.ndim != 1 or arr.size == 0:
+        raise ValueError(f"imp must be a non-empty 1-D vector, got shape {arr.shape}")
+    if not bool(np.all(np.isfinite(arr))) or bool(np.any(arr < 0.0)):
+        raise ValueError("imp entries must be finite and non-negative")
+    mean_imp = float(arr.mean())
+    if not math.isfinite(mean_imp) or mean_imp <= 0.0:
+        return None
+    if ridge > 0.0:
+        norm_imp = (arr + ridge * mean_imp) / ((1.0 + ridge) * mean_imp)
+    else:
+        norm_imp = arr / mean_imp
+    s = norm_imp ** power
+    return np.maximum(s, floor)
+
+
+def _column_weights(name, cols, power, which="real", ridge=None):
     """Return per-column imatrix scales for `name`, or None if `name` has no valid imatrix entry."""
     path = _worker_imatrix_rand_path if which == "rand" else _worker_imatrix_real_path
     if not path:
@@ -622,11 +655,10 @@ def _column_weights(name, cols, power, which="real"):
     imp = im[in_sum2_key] / float(counts[0])
     if len(imp) != cols:
         raise ValueError(f"imatrix has {len(imp)} inputs for {name}, expected {cols}")
-    mean_imp = float(imp.mean())
-    if not math.isfinite(mean_imp) or mean_imp <= 0.0:
+    if not bool(np.all(np.isfinite(imp))) or bool(np.any(imp < 0.0)):
         return None
-    s = (imp / mean_imp) ** power
-    return np.maximum(s, 0.01)
+    active_ridge = _worker_imatrix_ridge if ridge is None else float(ridge)
+    return column_scales_from_imp(imp, power, ridge=active_ridge)
 
 
 def is_unread_gemma_e4b_tensor(model_id, name, n_layers):
@@ -773,14 +805,35 @@ def stats_of(infos, model_id, n_layers):
     return out
 
 
+def other_tensors_that_differ(ref_reader, other_path):
+    """Return names of non-block tensors whose presence, type, or raw bytes differ from ref_reader."""
+    ggufedit = _load_ggufedit()
+    other = {t.name: t for t in ggufedit.open_model(other_path).tensors}
+    ref_names = {t.name for t in ref_reader.tensors}
+    differ = []
+    for t in ref_reader.tensors:
+        if BLOCK.match(t.name) and len(t.shape) == 2:
+            continue
+        o = other.get(t.name)
+        if o is None or o.tensor_type != t.tensor_type or not np.array_equal(np.asarray(o.data), np.asarray(t.data)):
+            differ.append(t.name)
+    for name in sorted(other):
+        if name not in ref_names:
+            differ.append(name)
+    return differ
+
+
 def compare_file(ref_reader, other_path, model_id, n_layers):
     """Compare a llama.cpp quantized GGUF against the reference GGUF."""
     ggufedit = _load_ggufedit()
     other = {t.name: t for t in ggufedit.open_model(other_path).tensors}
+    ref_names = {t.name for t in ref_reader.tensors}
     infos, differ = {}, []
     for t in ref_reader.tensors:
-        o = other[t.name]
+        o = other.get(t.name)
         if BLOCK.match(t.name) and len(t.shape) == 2:
+            if o is None:
+                raise KeyError(f"missing block tensor {t.name!r} in {other_path}")
             W = ggufedit.tensor_float(t).astype(np.float64)
             Wh = ggufedit.tensor_float(o).astype(np.float64).reshape(W.shape)
             e = float(np.sum(W ** 2))
@@ -792,8 +845,11 @@ def compare_file(ref_reader, other_path, model_id, n_layers):
                 "size": int(W.size),
                 "kept_columns": 0,
             }
-        elif o.tensor_type != t.tensor_type or not np.array_equal(np.asarray(o.data), np.asarray(t.data)):
+        elif o is None or o.tensor_type != t.tensor_type or not np.array_equal(np.asarray(o.data), np.asarray(t.data)):
             differ.append(t.name)
+    for name in sorted(other):
+        if name not in ref_names:
+            differ.append(name)
     row = stats_of(infos, model_id, n_layers)
     row["other_tensors_that_differ"] = differ
     return row
@@ -1156,6 +1212,16 @@ def run_pilot(args):
 # Full per-model sweep & bridge mode
 # ---------------------------------------------------------------------------
 
+def _nonneg_float(value):
+    try:
+        parsed = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid float: {value!r}") from exc
+    if not math.isfinite(parsed) or parsed < 0.0:
+        raise argparse.ArgumentTypeError(f"must be finite and >= 0, got {value!r}")
+    return parsed
+
+
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description="Resumable Gemma integer ball pilot & sweep runner (Apple Silicon / Metal).")
     ap.add_argument("--model-id", required=True, help="Logical model id (e.g. gemma-4-E4B-it, gemma-3-4b-it)")
@@ -1170,6 +1236,8 @@ def parse_args(argv=None):
     ap.add_argument("--ngl", type=int, default=999, help="GPU layers for llama.cpp (-ngl, default 999 for Apple Silicon Metal)")
     ap.add_argument("--chunks", type=int, default=40, help="Eval chunks (default 40 -> 10,200 scored positions)")
     ap.add_argument("--imatrix-chunks", type=int, default=100, help="Calibration chunks for llama-imatrix (default 100)")
+    ap.add_argument("--imatrix-ridge", type=_nonneg_float, default=0.0,
+                    help="Wishart diagonal shrinkage a >= 0 for imatrix column preconditioning H_a = (H + a*mean(H)*I)/(1+a) (default 0.0 = legacy floor=0.01)")
     ap.add_argument("--ctx", type=int, default=512, help="Context size per chunk (default 512)")
     ap.add_argument("--batch", type=int, default=512, help="Batch size (default 512)")
     ap.add_argument("--threads", type=int, default=4, help="CPU threads for llama.cpp (default 4)")
@@ -1230,6 +1298,7 @@ def run_sweep(args):
             "texts": [{"name": tn, "path": tp, "kld": os.path.join(cache_dir, f"{args.model_id}.{tn}.kld")} for tn, tp in text_specs],
             "imatrix_real": imatrix_real,
             "imatrix_rand": imatrix_rand,
+            "imatrix_ridge": args.imatrix_ridge,
             "arms": list(arms),
             "kld_cmds": [
                 ensure_kld(args.model_path, tp or f"<{tn}>", os.path.join(cache_dir, f"{args.model_id}.{tn}.kld"),
@@ -1342,6 +1411,8 @@ def run_sweep(args):
             base_row["imatrix_sha256"] = imat_real_sha
         elif arm.endswith("~rand"):
             base_row["imatrix_sha256"] = imat_rand_sha
+        if args.imatrix_ridge > 0.0 and not arm.startswith("file:"):
+            base_row["imatrix_ridge"] = args.imatrix_ridge
 
         made_temp = False
         if arm in baseline_paths:
@@ -1388,7 +1459,7 @@ def run_sweep(args):
                     ggufedit.write_copy_streaming(rd, eval_path, replace_files)
                 else:
                     ggufedit.write_copy(rd, eval_path, replace)
-                base_row["other_tensors_that_differ"] = compare_file(rd, eval_path, args.model_id, n_layers)["other_tensors_that_differ"]
+                base_row["other_tensors_that_differ"] = other_tensors_that_differ(rd, eval_path)
                 base_row["file_sha256"] = sha256_of(eval_path)
             if tensor_dir and os.path.isdir(tensor_dir):
                 shutil.rmtree(tensor_dir, ignore_errors=True)
@@ -1403,7 +1474,8 @@ def run_sweep(args):
             initargs = (args.model_path,
                         imatrix_real if needs_real_imat else None,
                         imatrix_rand if needs_rand_imat else None,
-                        tensor_dir)
+                        tensor_dir,
+                        args.imatrix_ridge)
             if args.workers <= 1:
                 _worker_init(*initargs)
                 results = [_round_one_worker((arm, n)) for n in names]
@@ -1423,6 +1495,8 @@ def run_sweep(args):
                     ggufedit.write_copy_streaming(rd, eval_path, replace_files)
                 else:
                     ggufedit.write_copy(rd, eval_path, replace)
+                base_row["other_tensors_that_differ"] = other_tensors_that_differ(rd, eval_path)
+                base_row["file_sha256"] = sha256_of(eval_path)
             if tensor_dir and os.path.isdir(tensor_dir):
                 shutil.rmtree(tensor_dir, ignore_errors=True)
             if args.stream_arms and not args.metrics_only:
