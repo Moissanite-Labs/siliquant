@@ -117,7 +117,7 @@ int encode(int m,int k,int g,int type,const float *w,const float *scales,
                     if(!memcmp(y+p,cand,8)) continue;
                     double delta=0;
                     for(int a=0;a<8;a++) for(int b=0;b<8;b++) {
-                        double d=scale*(y[p+a]-cand[a]);
+                        double d=(double)scale*(double)(y[p+a]-cand[a]);
                         delta+=d*h[(j+a)*k+j+b]*(2*x[b]-scale*(y[p+b]+cand[b]));
                     }
                     if(delta>=0) continue;
