@@ -3,7 +3,7 @@
 import argparse
 from fractions import Fraction as Q
 from hashlib import sha256
-from math import sqrt
+from math import log, sqrt
 import json
 from pathlib import Path
 import re
@@ -11,7 +11,8 @@ import re
 
 PRIMARY = "gemma-4-E4B-it"
 MODELS = (PRIMARY, "gemma-3-270m-it", "gemma-3-1b-it", "gemma-2-2b-it",
-          "gemma-3-4b-it", "gemma-7b-it", "gemma-2-9b-it", "gemma-3-12b-it")
+          "gemma-3-4b-it", "gemma-7b-it", "gemma-2-9b-it", "gemma-3-12b-it",
+          "gemma-3-27b-it-q8ref")
 TEXTS = ("wikitext", "python")
 PLAIN = "ZBG128:b560s16"
 MATRIX = "h" + PLAIN
@@ -21,20 +22,33 @@ REPAIR = MATRIX + "+K10"
 PLAIN4, MATRIX4 = "ZBG128:b496s16", "hZBG128:b496s16"
 PLAIN5, MATRIX5 = "ZBG128:b624s16", "hZBG128:b624s16"
 Q4, Q4KM, Q4IMAT = "file:Q4_0", "file:Q4_K_M", "file:Q4_K_M-imat"
+Q4_16, Q4KM_16, Q4IMAT_16 = "file:Q4_0@16", "file:Q4_K_M@16", "file:Q4_K_M-imat@16"
 HADAMARD = "HBG128:b560s16"
-COHORT = (Q4, Q4KM, Q4IMAT, PLAIN, MATRIX, RAND, LOUD, REPAIR,
-          "EBG128:b560s16", "VE8Z32:16", HADAMARD)
-CONTINUITY = (PLAIN4, MATRIX4, PLAIN5, MATRIX5, "ZB128@R:16", "ZB128@R:32")
-BRIDGE = ("VE832:16", "VE8Z32:16")
-REAL_IMAT = (Q4IMAT, MATRIX, REPAIR, MATRIX4, MATRIX5)
+HHBG = "hHBG128:b560s16"
+HEBG4, HEBG, HEBG5 = "hEBG128:b496s16", "hEBG128:b560s16", "hEBG128:b624s16"
+HEBG_RAND = HEBG + "~rand"
+A16 = "A16BG128:b560s16"
+HA16_4, HA16 = "hA16BG128:b496s16", "hA16BG128:b560s16"
+HA16_RAND = HA16 + "~rand"
+COHORT = (Q4, Q4KM, Q4IMAT, Q4_16, Q4KM_16, Q4IMAT_16,
+          PLAIN, MATRIX, RAND, LOUD, REPAIR,
+          "EBG128:b560s16", HEBG, HEBG_RAND, "VE8Z32:16", HADAMARD, HHBG,
+          A16, HA16, HA16_RAND)
+CONTINUITY = (PLAIN4, MATRIX4, PLAIN5, MATRIX5, HEBG4, HEBG5, HA16_4,
+              "ZB128@R:16", "ZB128@R:32")
+BRIDGE = ("VE832:16", "VE8Z32:16", "EBG128:b560s16")
+REAL_IMAT = (Q4IMAT, Q4IMAT_16, MATRIX, REPAIR, MATRIX4, MATRIX5,
+             HEBG4, HEBG, HEBG5, HHBG, HA16_4, HA16)
+RAND_IMAT = (RAND, HEBG_RAND, HA16_RAND)
 NEG_INF = object()
 DB_FIELDS = ("weight_err_db_mean", "weight_err_db_pooled",
              "weight_err_db_mean_active", "weight_err_db_pooled_active")
 UINT_FIELDS = ("matrices", "weights", "matrices_active", "weights_active", "kept_columns")
 NUM_FIELDS = ("bits_per_weight", "bits_per_weight_active", "build_seconds",
-              "share_out_of_range", "score_seconds", "kl_mean", "kl_mean_se", "same_top",
-              "same_top_se", "ppl", "ppl_se", "ppl_base", "ppl_base_se", "ln_ppl_ratio",
-              "ln_ppl_ratio_se", "kl_median", "kl_p99", "kl_max", "rms_dp", "rms_dp_se")
+              "share_out_of_range", "imatrix_ridge", "score_seconds", "kl_mean", "kl_mean_se",
+              "same_top", "same_top_se", "ppl", "ppl_se", "ppl_base", "ppl_base_se",
+              "ln_ppl_ratio", "ln_ppl_ratio_se", "kl_median", "kl_p99", "kl_max",
+              "rms_dp", "rms_dp_se")
 
 
 def require(ok, reason):
@@ -100,11 +114,11 @@ def validate_row(row):
     require(is_sha(row.get("text_sha256")) or
             ("text_sha256" in row and row["text_sha256"] is None and "kl_mean" not in row),
             "invalid text_sha256")
-    if arm in REAL_IMAT + (RAND,):
+    if arm in REAL_IMAT + RAND_IMAT:
         require(is_sha(row.get("imatrix_sha256")), "missing or invalid imatrix_sha256")
     if arm.startswith("file:"):
         require(is_sha(row.get("file_sha256")), "missing or invalid file_sha256")
-    for name in ("imatrix_sha256", "file_sha256"):
+    for name in ("imatrix_sha256", "file_sha256", "source_file_sha256"):
         if name in row:
             require(is_sha(row[name]), f"invalid {name}")
     require(type(row.get("ngl")) is int, "invalid ngl")
@@ -121,7 +135,8 @@ def validate_row(row):
         if name in row:
             require(number(row[name]), f"invalid {name}")
             if name.endswith(("_se", "_seconds")) or name in (
-                    "kl_mean", "bits_per_weight", "bits_per_weight_active", "share_out_of_range"):
+                    "kl_mean", "bits_per_weight", "bits_per_weight_active",
+                    "share_out_of_range", "imatrix_ridge"):
                 require(row[name] >= 0, f"negative {name}")
     for name in DB_FIELDS:
         require(name in row and (row[name] is NEG_INF or number(row[name])), f"invalid {name}")
@@ -156,8 +171,8 @@ def load_rows(inputs):
                 require((model, text, arm) not in rows, "duplicate (model_id, text, variant)")
                 pins = [(("model", model, row["bridge"]), row["model_sha256"]),
                         (("text", model, text), row["text_sha256"])]
-                if arm in REAL_IMAT + (RAND,):
-                    pins.append((("imatrix", model, arm == RAND), row["imatrix_sha256"]))
+                if arm in REAL_IMAT + RAND_IMAT:
+                    pins.append((("imatrix", model, arm in RAND_IMAT), row["imatrix_sha256"]))
                 if arm.startswith("file:"):
                     pins.append((("baseline", model, arm), row["file_sha256"]))
                 for key, value in pins:
@@ -191,7 +206,12 @@ def load_transcribed_table(raw, model):
     return rows
 
 
-FAMILIES = (("Plain", (PLAIN4, PLAIN, PLAIN5)), ("Real matrix", (MATRIX4, MATRIX, MATRIX5)))
+FAMILIES = (
+    ("Plain", (PLAIN4, PLAIN, PLAIN5)),
+    ("Real matrix", (MATRIX4, MATRIX, MATRIX5)),
+    ("Real matrix E8", (HEBG4, HEBG, HEBG5)),
+    ("Real matrix A16", (HA16_4, HA16)),
+)
 CASES = (("Low", 7, 70, 25, 100, 25, 2), ("Mid", 27, 85, 50, 1000, 50, 3),
          ("High", 70, 95, 100, 10000, 75, 5))
 
@@ -205,7 +225,7 @@ class InvalidRateCurve(ValueError):
     pass
 
 
-def matched_rate(points, target):
+def matched_rate(points, target, *, log_linear=True):
     points = sorted(points)
     require(len(points) >= 2, "at least two rates required")
     if not all(x0 < x1 and y0 > y1 for (x0, y0), (x1, y1) in zip(points, points[1:])):
@@ -214,6 +234,15 @@ def matched_rate(points, target):
         return ("bound", points[0][0])
     for (x0, y0), (x1, y1) in zip(points, points[1:]):
         if y0 >= target >= y1:
+            if target == y0:
+                return ("interpolated", Q(x0))
+            if target == y1:
+                return ("interpolated", Q(x1))
+            if log_linear:
+                if y0 <= 0 or y1 <= 0 or target <= 0:
+                    raise InvalidRateCurve("log-linear iso-quality requires positive KL values")
+                frac = log(float(y0) / float(target)) / log(float(y0) / float(y1))
+                return ("interpolated", Q(x0) + Q(x1 - x0) * Q(frac))
             return ("interpolated", x0 + (x1 - x0) * Q(y0 - target, y0 - y1))
     return ("not reached", None)
 
@@ -268,7 +297,10 @@ def impact(rows, model, reference_ppl, reference="F16"):
                       f"| Candidate → baseline | Actual block bpw (candidate / baseline) | KL ratio | KL gain | Gain / SE | ≥2 SE? | Top-1 Δ pp | PPL vs {reference} (%) |",
                       "|---|---:|---:|---:|---:|---|---:|---:|"])
         pairs = [(a, Q4) for a in COHORT if not a.startswith("file:")] + [
-            (a, b) for a in (PLAIN5, MATRIX5, "ZB128@R:32") for b in (Q4KM, Q4IMAT)]
+            (a, b) for a in (PLAIN5, MATRIX5, "ZB128@R:32") for b in (Q4KM, Q4IMAT)] + [
+            (a, b) for a in (MATRIX, HEBG, HA16, A16, HHBG)
+            for b in (Q4KM, Q4IMAT, Q4_16, Q4KM_16, Q4IMAT_16)]
+        pairs = list(dict.fromkeys(pairs))
         stock = [(a, b, comparison(cells[a], cells[b], reference_ppl.get(text)))
                  for a, b in pairs if a in cells and b in cells]
         def effect(item):
@@ -282,7 +314,7 @@ def impact(rows, model, reference_ppl, reference="F16"):
                          f"{fmt(cells[b]['bits_per_weight'], 4)} | {fmt(c['ratio'])} | "
                          f"{fmt(c['gain'], 6, True)} | {se} | {'yes' if c['screen'] else 'no'} | "
                          f"{fmt(c['keep'], 3, True)} | {' / '.join(fmt(v, 2, True) for v in c['ppl'])} |")
-        lines.extend(["", "### Matched KL (interpolation, not measured iso-quality)",
+        lines.extend(["", "### Matched KL (log-linear interpolation, not measured iso-quality)",
                       "", "| Family / target | Matched block bpw | Saved bpw | Block storage saved | Basis |",
                       "|---|---:|---:|---:|---|"])
         for family, arms in FAMILIES:
@@ -290,7 +322,7 @@ def impact(rows, model, reference_ppl, reference="F16"):
                       for arm in arms if arm in cells]
             if len(points) < 2:
                 continue
-            for baseline in (Q4, Q4KM, Q4IMAT):
+            for baseline in (Q4, Q4KM, Q4IMAT, Q4_16, Q4KM_16, Q4IMAT_16):
                 if baseline not in cells:
                     continue
                 try:
@@ -341,7 +373,7 @@ def main(argv=None):
     parser.add_argument("results", nargs="+", type=Path, help="runner JSONL files")
     parser.add_argument("--model", required=True, choices=MODELS)
     parser.add_argument("--transcribed-table", action="store_true", help="one rounded message table, not raw JSONL")
-    parser.add_argument("--reference", choices=("F16", "BF16"), default="F16")
+    parser.add_argument("--reference", choices=("F16", "BF16", "Q8_0"), default="F16")
     parser.add_argument("--reference-wikitext", "--f16-wikitext", type=decimal)
     parser.add_argument("--reference-python", "--f16-python", type=decimal)
     args = parser.parse_args(argv)
